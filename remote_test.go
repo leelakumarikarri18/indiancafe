@@ -30,6 +30,8 @@ func TestRemoteLifecycle(t *testing.T) {
 		}
 		var result any
 		switch args[0] {
+		case "PING":
+			result = "PONG"
 		case "HSETNX":
 			h := hashes[args[1]]
 			if h == nil {
@@ -103,6 +105,11 @@ func TestRemoteLifecycle(t *testing.T) {
 		return a
 	}
 	a, b := create(), create()
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, httptest.NewRequest("GET", "https://example.com/readyz", nil))
+	if w.Code != 200 {
+		t.Fatal(w.Code)
+	}
 	order := `{"type":"order","name":"Test Guest","phone":"07123456789","consent":true,"items":[{"id":"butter","qty":2,"price":0}],"requestToken":"12345678-1234-1234-1234-123456789abc"}`
 	first, _ := request(t, a, "submit", order, "", 201)
 	dup, _ := request(t, b, "submit", order, "", 201)

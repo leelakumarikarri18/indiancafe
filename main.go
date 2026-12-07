@@ -87,6 +87,7 @@ type App struct {
 	proxies                []*net.IPNet
 	remote                 *remoteStore
 	unavailable            bool
+	setupMessage           string
 }
 
 var uuidRE = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -134,6 +135,9 @@ func newAppMode(file, password, origin string, secure bool, remote *remoteStore,
 		if secure && u.Scheme != "https" {
 			return nil, errors.New("Secure cookies require an HTTPS PUBLIC_ORIGIN")
 		}
+	}
+	if unavailable {
+		return a, nil
 	}
 	for _, s := range strings.Split(os.Getenv("TRUSTED_PROXY_CIDRS"), ",") {
 		if strings.TrimSpace(s) == "" {
@@ -455,7 +459,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if a.unavailable {
 		if r.URL.Query().Get("action") != "submit" {
-			fail(w, 503, "Owner service is not configured. Set the required deployment environment variables.")
+			msg := a.setupMessage
+			if msg == "" {
+				msg = "Owner service is not configured. Check deployment environment variables."
+			}
+			fail(w, 503, msg)
 			return
 		}
 		fail(w, 503, "Online enquiries are not configured. Please call the café.")
@@ -706,6 +714,21 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write([]byte("ok\n"))
 		return
+	case "/readyz":
+		w.Header().Set("Cache-Control", "no-store")
+		if a.unavailable {
+			fail(w, 503, "Deployment configuration incomplete.")
+			return
+		}
+		if a.remote != nil {
+			var pong string
+			if e := a.remote.cmd(&pong, "PING"); e != nil || pong != "PONG" {
+				fail(w, 503, "Persistent storage unavailable.")
+				return
+			}
+		}
+		reply(w, 200, map[string]bool{"ready": true})
+		return
 	case "/menu.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
@@ -733,32 +756,72 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	a.static.ServeHTTP(w, r)
 }
-func main() {
-	file := os.Getenv("CAFE_DATA_FILE")
+
+// Deployment configuration is resolved centrally so cloud mode never falls back
+// to ephemeral storage. Only variable names, never secret values, are reported.
+func configuredApp(get func(string) string) (*App, error) {
+	file := get("CAFE_DATA_FILE")
 	if file == "" {
 		file = ".data/requests.json"
 	}
+	password := get("ADMIN_PASSWORD")
+	origin := strings.TrimSpace(get("PUBLIC_ORIGIN"))
+	cloud := get("VERCEL") == "1" || get("CAFE_STORAGE") == "redis"
+	secure := get("COOKIE_SECURE") != "false" || cloud
+	if !cloud {
+		return newApp(file, password, origin, secure)
+	}
+	var problems []string
+	if len(password) < 16 || len(password) > 500 {
+		problems = append(problems, "ADMIN_PASSWORD must contain 16–500 characters")
+	}
+	endpoint, token := strings.TrimSpace(get("UPSTASH_REDIS_REST_URL")), strings.TrimSpace(get("UPSTASH_REDIS_REST_TOKEN"))
+	// Some Vercel marketplace integrations use the legacy KV variable names.
+	// Do not mix a URL from one credential pair with a token from another.
+	if endpoint == "" && token == "" {
+		endpoint, token = strings.TrimSpace(get("KV_REST_API_URL")), strings.TrimSpace(get("KV_REST_API_TOKEN"))
+	}
+	var remote *remoteStore
+	if endpoint == "" || token == "" {
+		problems = append(problems, "add UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or the complete KV_REST_API_URL / KV_REST_API_TOKEN pair)")
+	} else {
+		var err error
+		remote, err = newRemote(endpoint, token, get("CAFE_REDIS_PREFIX"))
+		if err != nil {
+			problems = append(problems, "check Redis HTTPS REST URL and token")
+		}
+	}
+	if origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+			problems = append(problems, "PUBLIC_ORIGIN must be an HTTPS origin or left unset")
+			origin = ""
+		}
+	}
+	if len(problems) == 0 {
+		a, err := newAppMode(file, password, origin, true, remote, false)
+		if err == nil {
+			return a, nil
+		}
+		problems = append(problems, "check TRUSTED_PROXY_CIDRS and deployment configuration")
+	}
+	// Serve the website even when configuration is incomplete. Never accept a
+	// booking or owner login until durable storage and authentication are set up.
+	message := "Deployment setup required: " + strings.Join(problems, "; ") + ". Set these for Production in Vercel, then redeploy."
+	log.Print(message)
+	a, err := newAppMode(file, "", "", true, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	a.setupMessage = message
+	return a, nil
+}
+func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "3000"
 	}
-	secure := os.Getenv("COOKIE_SECURE") != "false"
-	password, origin := os.Getenv("ADMIN_PASSWORD"), os.Getenv("PUBLIC_ORIGIN")
-	var remote *remoteStore
-	unavailable := false
-	if os.Getenv("CAFE_STORAGE") == "redis" || os.Getenv("VERCEL") == "1" {
-		var err error
-		remote, err = newRemote(os.Getenv("UPSTASH_REDIS_REST_URL"), os.Getenv("UPSTASH_REDIS_REST_TOKEN"), os.Getenv("CAFE_REDIS_PREFIX"))
-		if err != nil || len(password) < 16 || len(password) > 500 {
-			unavailable = true
-			log.Print("Cloud booking API disabled: set Redis credentials and a strong ADMIN_PASSWORD")
-		}
-	}
-	a, e := newAppMode(file, password, origin, secure, remote, unavailable)
-	if e != nil && (os.Getenv("CAFE_STORAGE") == "redis" || os.Getenv("VERCEL") == "1") {
-		log.Print("Cloud configuration invalid; serving public pages only")
-		a, e = newAppMode(file, "", "", true, nil, true)
-	}
+	a, e := configuredApp(os.Getenv)
 	if e != nil {
 		log.Fatal(e)
 	}
@@ -789,7 +852,12 @@ func (a *App) checkRate(w http.ResponseWriter, r *http.Request, key string, per,
 	}{{key + ":" + a.peer(r), per}, {key + ":global", global}} {
 		ok, e := a.rate(v.k, v.n)
 		if e != nil {
-			fail(w, 503, "Service temporarily unavailable.")
+			log.Print("Rate-limit storage unavailable")
+			msg := "Service temporarily unavailable."
+			if key == "login" && a.remote != nil {
+				msg = "Owner storage unavailable. Check Redis REST URL and full-access token in Vercel, then redeploy if changed."
+			}
+			fail(w, 503, msg)
 			return false
 		}
 		if !ok {

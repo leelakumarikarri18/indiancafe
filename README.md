@@ -1,5 +1,13 @@
 # Indian Cafe — Go + Docker + Vercel
 
+## Fix the owner service configuration error
+
+The screenshot error means the cloud service has not been configured, not that the owner password is necessarily incorrect. The site now identifies missing settings without exposing credentials. On Vercel add `ADMIN_PASSWORD` (16–500 characters), `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, and `CAFE_STORAGE=redis` for Production. The Redis integration may instead supply `KV_REST_API_URL` and `KV_REST_API_TOKEN`; a complete pair is accepted. Set `COOKIE_SECURE=true`. Set `PUBLIC_ORIGIN=https://indiancafeuk.vercel.app` for Production, or omit it to use same-host origin validation. A preview-only variable does not apply to Production. Do not include a path. `BIND_ADDRESS` and `HOST_PORT` are Docker Compose settings and are unnecessary in Vercel. Use separate Redis storage or prefix and password for Preview.
+
+Create/connect Redis using the Vercel Storage/Marketplace integration or https://console.upstash.com/ and copy the REST URL and full-access token. Redeploy Production after saving variables. Open `/readyz` to check configuration and Redis connectivity (HTTP 200 and `{"ready":true}` means the check passed; 503 indicates missing configuration or unavailable Redis). This is distinct from `/healthz`, which checks the web process only. `/readyz` does not guarantee write permissions; verify with a real test enquiry and admin login. No live credentials are bundled.
+
+For a self-contained Docker deployment, use `.env.example` and `docker compose up --build -d`; file storage requires no Redis. Do not use file storage on Vercel because container storage is temporary.
+
 The existing responsive website, real café photos, 48 menu entries, official menu PDFs, enquiry forms and owner dashboard are included. The Google Maps iframe is now **inside the left location/contact card**, adjacent to opening hours on desktop. On mobile the cards stack. The separate map row is removed. The map requires network access to Google; the directions link remains usable if embedding fails.
 
 ## Quick start: Docker Compose
@@ -108,7 +116,7 @@ Vercel's Container runtime is beta and runs containers as stateless Functions. I
 
 Do not reuse a localhost `PUBLIC_ORIGIN` for production. If using multiple domains, redirect alternate domains to your configured origin. For preview deployments set their actual origin or leave `PUBLIC_ORIGIN` unset and use same-host validation.
 
-5. Redeploy from the new commit. Visit `/`, `/#menu`, `/admin`, `/healthz`. The public menu and admin login screen now load even if the Redis settings are absent; submissions and login deliberately return a clear service-unavailable error instead of saving data to temporary disk or silently dropping records. Submit a test enquiry, log in, confirm the enquiry appears, then delete the test record. Verify it survives a redeployment.
+5. Redeploy from the new commit. Visit `/`, `/#menu`, `/admin`, `/healthz`, `/readyz`. The public menu and admin login screen now load even if the Redis settings are absent; submissions and login deliberately return a clear service-unavailable error instead of saving data to temporary disk or silently dropping records. Submit a test enquiry, log in, confirm the enquiry appears, then delete the test record. Verify it survives a redeployment.
 
 Vercel's native Container support must be available for your project/plan. If it is unavailable, deploy the exact same Go app via Docker Compose on a VPS and point your domain there. Vercel is not required for that route. No live Vercel deployment or live Redis connection was performed for this package.
 
