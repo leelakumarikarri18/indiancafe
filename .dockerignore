@@ -5,12 +5,8 @@
 *.zip
 README.md
 *_test.go
-
 .vercel
-
 requests*.json
 *backup*.json
-
 node_modules
-vercel-static
-vercel.mjs
+vercel-proxy

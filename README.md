@@ -9,7 +9,8 @@ Requires Docker Engine with the Compose plugin (or Docker Desktop).
 1. Extract this ZIP and open the `indian-cafe` directory.
 2. Run `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`).
 3. Edit `.env` and set `ADMIN_PASSWORD` to your own unique password of at least 16 characters. The example intentionally contains no password.
-4. For local testing leave `COOKIE_SECURE=false`, `PUBLIC_ORIGIN=http://localhost:3000`, `BIND_ADDRESS=127.0.0.1` and `HOST_PORT=3000` unchanged.
+4. For local testing leave `COOKIE_SECURE=false`, `PUBLIC_ORIGIN=http://localhost:3000,http://127.0.0.1:3000`, `BIND_ADDRESS=127.0.0.1` and `HOST_PORT=3000` unchanged.
+   If you change HOST_PORT, update both local PUBLIC_ORIGIN entries to match.
 5. Run:
 
 ```sh
@@ -88,16 +89,16 @@ Add `https://indiancafe.uk` to the comma-separated PUBLIC_ORIGIN list if that do
 For a dedicated host with ports 80 and 443 free and DNS already configured, use the included Caddy HTTPS gateway:
 
 ```sh
-docker compose -f compose.yaml -f compose.https.yaml up --build -d
-docker compose -f compose.yaml -f compose.https.yaml logs -f cafe caddy
+docker compose -f docker-compose.yml -f compose.https.yaml up --build -d
+docker compose -f docker-compose.yml -f compose.https.yaml logs -f cafe caddy
 ```
 
 Alternatively, if an HTTPS reverse proxy is already installed, run `docker compose up --build -d` and configure that proxy for your origin hostname to forward to `127.0.0.1:3000`. Do not launch another gateway on occupied ports. Keep port 3000 private. Test `https://origin.indiancafe.uk/readyz` first; it must return HTTP 200 with `{"ready":true}`. Test owner login on the origin before proceeding.
 
 ### 2. Configure and redeploy Vercel
 
-1. Push this project directory to your existing repository. Remove any obsolete `vercel.json`, `vercel.ts`, legacy Vercel handlers or build configuration from earlier versions (this project includes `vercel.mjs`).
-2. In the Vercel project settings select Framework Preset **Other**, use the directory containing `vercel.mjs` as Root Directory, and clear outdated custom install/build/output overrides. The config selects the safe `vercel-static` directory and proxies all application paths to Docker.
+1. Replace the old repository files with this project, including deleting the old root `vercel.json`, `Dockerfile.vercel`, `vercel.mjs`, `compose.yaml`, `remote.go`, `remote_test.go` and `vercel-static/`. Keep your private `.env` and persistent volume. Rotate the old example password if you used it. The new Vercel-only configuration is in `vercel-proxy/`; no Dockerfile or Go code is present in that directory.
+2. In the Vercel project settings select Framework Preset **Other**, set **Root Directory to `vercel-proxy`** (not the repository root), and clear outdated custom install/build/output overrides. This prevents Vercel from auto-detecting the root Dockerfile. The single `vercel-proxy/vercel.mjs` config selects the safe `vercel-static` directory and proxies all application paths to Docker.
 3. In Settings → Environment Variables add `CAFE_BACKEND_URL` with the actual HTTPS origin, e.g. `https://origin.indiancafe.uk` (no path, trailing path, credentials or port). Set it for Production; configure Preview separately if required. Redeploy after setting it. The build intentionally fails if this variable is missing or invalid, rather than silently publishing a broken booking service.
 4. Check `https://indiancafeuk.vercel.app/readyz`, then open `https://indiancafeuk.vercel.app/admin.html`. Sign in using the password set on Docker. Submit a test booking, verify that it appears in admin, restart Docker, sign in again and verify that the record remains. Delete only the test record. Menu, map and assets are delivered by Docker via the Vercel proxy.
 
@@ -125,3 +126,9 @@ The owner portal uses a password, server-side validation, rate limits and HttpOn
 `/readyz` returns `{"ready":true}` if startup configuration succeeded, the data file exists and its directory can accept a temporary write. HTTP 503 indicates a setup or storage problem. `/healthz` only confirms the server is running. If owner login reports a setup error, check `.env`, password length, canonical origin, HTTPS cookie settings, data volume permissions and `docker compose logs cafe`.
 
 Run automated tests with `go test -race ./...`, static checks with `go vet ./...`, and build with `go build .`. Tests cover booking/order submission, duplicate protection, price validation, authorization, updates/deletes, restart persistence, corrupt-file protection, private file access, menu and map routes. Docker execution and production deployment require a Docker-enabled host.
+
+## Upgrade notes
+
+The Compose file is now named `docker-compose.yml` (a standard default filename). Remove the old `compose.yaml` if replacing files in an existing directory; otherwise Compose may select the old configuration. Keep the original Compose project name (or specify `docker compose -p ORIGINAL_PROJECT_NAME ...`) to reuse the original data volume. If the old volume has incorrect permissions, stop the application, back up the volume and repair ownership to UID/GID 10001 before restarting. Never delete the volume to fix a login issue.
+
+For the Vercel-only proxy, run `node --test vercel-proxy/config.test.mjs` to verify configuration locally. The real Vercel origin must be reachable over HTTPS.

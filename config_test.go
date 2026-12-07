@@ -112,3 +112,30 @@ func TestVercelOriginThroughProxy(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalComposeOrigins(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "requests.json")
+	env := map[string]string{"ADMIN_PASSWORD": testPassword, "COOKIE_SECURE": "false", "PUBLIC_ORIGIN": "http://localhost:3000,http://127.0.0.1:3000", "CAFE_DATA_FILE": file}
+	a, err := configuredApp(func(k string) string { return env[k] })
+	if err != nil || a.unavailable {
+		t.Fatalf("local compose setup: %v", err)
+	}
+	for _, origin := range []string{"http://localhost:3000", "http://127.0.0.1:3000", "https://untrusted.example"} {
+		r := httptest.NewRequest("POST", "http://localhost:3000/api/cafe?action=login", strings.NewReader(`{"password":"`+testPassword+`"}`))
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Cafe-Request", "1")
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		if origin == "https://untrusted.example" {
+			if w.Code != 403 {
+				t.Fatal(origin, w.Code)
+			}
+			continue
+		}
+		if w.Code != 200 || strings.Contains(w.Header().Get("Set-Cookie"), "Secure") {
+			t.Fatal(origin, w.Code, w.Header())
+		}
+		request(t, a, "session", "", strings.Split(w.Header().Get("Set-Cookie"), ";")[0], 200)
+	}
+}
