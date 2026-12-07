@@ -131,11 +131,17 @@ func TestBookingAndSecurity(t *testing.T) {
 	w = httptest.NewRecorder()
 	a.ServeHTTP(w, httptest.NewRequest("GET", "https://indiancafe.uk/", nil))
 	s := w.Body.String()
-	left := strings.Index(s, `class="visit-info"`)
+	left := strings.Index(s, `class="visit-map"`)
 	frame := strings.Index(s, "<iframe")
-	right := strings.Index(s, `class="visit-hours"`)
-	if left < 0 || frame < left || right < frame || strings.Count(s, "<iframe") != 1 || strings.Contains(s, `class="visit-map"`) {
-		t.Fatal("Map outside contact card")
+	right := strings.Index(s, `class="visit-details"`)
+	address := strings.Index(s, `class="visit-address"`)
+	hours := strings.Index(s, `class="visit-hours-panel"`)
+	footer := strings.Index(s, `<footer class="site-footer">`)
+	if left < 0 || frame < left || right < frame || address < right || hours < address || footer < hours || strings.Count(s, "<iframe") != 1 {
+		t.Fatal("Expected left map and right contact details/opening hours")
+	}
+	if strings.Contains(s[footer:], "Owner login") || strings.Contains(s[footer:], `href="admin.html"`) || strings.Contains(s[footer:], `href="/admin"`) {
+		t.Fatal("Owner login must not be linked from the public footer")
 	}
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-src https://www.google.com") {
 		t.Fatal("Map CSP")

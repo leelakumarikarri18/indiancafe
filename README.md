@@ -132,3 +132,6 @@ Run automated tests with `go test -race ./...`, static checks with `go vet ./...
 The Compose file is now named `docker-compose.yml` (a standard default filename). Remove the old `compose.yaml` if replacing files in an existing directory; otherwise Compose may select the old configuration. Keep the original Compose project name (or specify `docker compose -p ORIGINAL_PROJECT_NAME ...`) to reuse the original data volume. If the old volume has incorrect permissions, stop the application, back up the volume and repair ownership to UID/GID 10001 before restarting. Never delete the volume to fix a login issue.
 
 For the Vercel-only proxy, run `node --test vercel-proxy/config.test.mjs` to verify configuration locally. The real Vercel origin must be reachable over HTTPS.
+
+### Public contact and footer
+The public contact section places the Google Maps embed on the left and contact details and opening hours on the right (stacked on mobile). The customer-facing footer no longer links to the owner portal. Owners can still access `/admin.html` directly; the existing authentication and JSON storage are unchanged.
