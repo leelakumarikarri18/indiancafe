@@ -3,3 +3,5 @@
 .data/
 indian-cafe
 *.exe
+
+.vercel/

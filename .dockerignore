@@ -5,3 +5,5 @@
 *.zip
 README.md
 *_test.go
+
+.vercel

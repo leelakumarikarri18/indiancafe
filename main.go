@@ -85,6 +85,8 @@ type App struct {
 	london                 *time.Location
 	static                 http.Handler
 	proxies                []*net.IPNet
+	remote                 *remoteStore
+	unavailable            bool
 }
 
 var uuidRE = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -95,7 +97,10 @@ var assetRE = regexp.MustCompile(`^/assets/(photos/[a-z0-9-]+\.webp|menus/[a-z-]
 var statuses = map[string]bool{"New": true, "Contacted": true, "Confirmed": true, "Completed": true, "Cancelled": true}
 
 func newApp(file, password, origin string, secure bool) (*App, error) {
-	if len(password) < 16 || len(password) > 500 {
+	return newAppMode(file, password, origin, secure, nil, false)
+}
+func newAppMode(file, password, origin string, secure bool, remote *remoteStore, unavailable bool) (*App, error) {
+	if !unavailable && (len(password) < 16 || len(password) > 500) {
 		return nil, errors.New("ADMIN_PASSWORD must contain 16–500 characters")
 	}
 	london, e := time.LoadLocation("Europe/London")
@@ -119,6 +124,8 @@ func newApp(file, password, origin string, secure bool) (*App, error) {
 		return nil, e
 	}
 	a := &App{file: file, password: password, origin: strings.TrimRight(origin, "/"), secure: secure, records: map[string]Record{}, sessions: map[string]time.Time{}, limits: map[string]limit{}, menu: menu, menuJS: append(append([]byte("window.CAFE_MENU = "), raw...), ';'), london: london, static: http.FileServer(http.FS(sub))}
+	a.remote = remote
+	a.unavailable = unavailable
 	if origin != "" {
 		u, e := url.Parse(origin)
 		if e != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
@@ -137,6 +144,9 @@ func newApp(file, password, origin string, secure bool) (*App, error) {
 			return nil, e
 		}
 		a.proxies = append(a.proxies, n)
+	}
+	if remote != nil || unavailable {
+		return a, nil
 	}
 	b, e := os.ReadFile(file)
 	if e == nil {
@@ -232,7 +242,10 @@ func (a *App) peer(r *http.Request) string {
 	}
 	return ip
 }
-func (a *App) rate(key string, max int) bool {
+func (a *App) rate(key string, max int) (bool, error) {
+	if a.remote != nil {
+		return a.remote.rate(key, max)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -244,16 +257,16 @@ func (a *App) rate(key string, max int) bool {
 	v, ok := a.limits[key]
 	if !ok {
 		if len(a.limits) >= 10000 {
-			return false
+			return false, nil
 		}
 		v = limit{Until: now.Add(15 * time.Minute)}
 	}
 	if v.Count >= max {
-		return false
+		return false, nil
 	}
 	v.Count++
 	a.limits[key] = v
-	return true
+	return true, nil
 }
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -427,16 +440,27 @@ func (a *App) session(r *http.Request) string {
 	}
 	return digest(c.Value)
 }
-func (a *App) authenticated(r *http.Request) bool {
+func (a *App) authenticated(r *http.Request) (bool, error) {
+	if a.remote != nil {
+		return a.remote.session(a.session(r))
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return time.Now().Before(a.sessions[a.session(r)])
+	return time.Now().Before(a.sessions[a.session(r)]), nil
 }
 func (a *App) cookie(w http.ResponseWriter, token string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: "cafe_session", Value: token, Path: "/api/cafe", HttpOnly: true, Secure: a.secure, SameSite: http.SameSiteStrictMode, MaxAge: age})
 }
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if a.unavailable {
+		if r.URL.Query().Get("action") != "submit" {
+			fail(w, 503, "Owner service is not configured. Set the required deployment environment variables.")
+			return
+		}
+		fail(w, 503, "Online enquiries are not configured. Please call the café.")
+		return
+	}
 	action := r.URL.Query().Get("action")
 	if r.Method == "POST" && !a.validPost(r) {
 		fail(w, 403, "Request not allowed.")
@@ -457,8 +481,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "submit" {
-		if !a.rate("submit:"+a.peer(r), 20) || !a.rate("submit:global", 500) {
-			fail(w, 429, "Too many requests. Try again later.")
+		if !a.checkRate(w, r, "submit", 20, 500, "Too many requests. Try again later.") {
 			return
 		}
 		b, e := readBody(w, r)
@@ -476,13 +499,17 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		rec.Reference = "IC-" + strings.ToUpper(rec.ID[:10])
 		rec.Status = "New"
 		rec.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		a.mu.Lock()
-		if _, ok := a.records[rec.ID]; !ok {
-			next := clone(a.records)
-			next[rec.ID] = rec
-			e = a.saveLocked(next)
+		if a.remote != nil {
+			e = a.remote.insert(rec)
+		} else {
+			a.mu.Lock()
+			if _, ok := a.records[rec.ID]; !ok {
+				next := clone(a.records)
+				next[rec.ID] = rec
+				e = a.saveLocked(next)
+			}
+			a.mu.Unlock()
 		}
-		a.mu.Unlock()
 		if e != nil {
 			log.Print("Storage write failed")
 			fail(w, 503, "Service temporarily unavailable. Please contact the café.")
@@ -492,8 +519,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "login" {
-		if !a.rate("login:"+a.peer(r), 8) || !a.rate("login:global", 100) {
-			fail(w, 429, "Too many login attempts. Try again in 15 minutes.")
+		if !a.checkRate(w, r, "login", 8, 100, "Too many login attempts. Try again in 15 minutes.") {
 			return
 		}
 		b, e := readBody(w, r)
@@ -512,28 +538,50 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		token := hex.EncodeToString(nonce[:])
-		a.mu.Lock()
-		for k, t := range a.sessions {
-			if !time.Now().Before(t) {
-				delete(a.sessions, k)
+		if a.remote != nil {
+			if e = a.remote.logout(a.session(r)); e == nil {
+				e = a.remote.login(digest(token))
 			}
+			if e != nil {
+				fail(w, 503, "Service temporarily unavailable.")
+				return
+			}
+		} else {
+			a.mu.Lock()
+			for k, t := range a.sessions {
+				if !time.Now().Before(t) {
+					delete(a.sessions, k)
+				}
+			}
+			delete(a.sessions, a.session(r))
+			a.sessions[digest(token)] = time.Now().Add(8 * time.Hour)
+			a.mu.Unlock()
 		}
-		delete(a.sessions, a.session(r))
-		a.sessions[digest(token)] = time.Now().Add(8 * time.Hour)
-		a.mu.Unlock()
 		a.cookie(w, token, 28800)
 		reply(w, 200, map[string]bool{"ok": true})
 		return
 	}
 	if action == "logout" {
-		a.mu.Lock()
-		delete(a.sessions, a.session(r))
-		a.mu.Unlock()
+		if a.remote != nil {
+			if e := a.remote.logout(a.session(r)); e != nil {
+				fail(w, 503, "Service temporarily unavailable.")
+				return
+			}
+		} else {
+			a.mu.Lock()
+			delete(a.sessions, a.session(r))
+			a.mu.Unlock()
+		}
 		a.cookie(w, "", -1)
 		reply(w, 200, map[string]bool{"ok": true})
 		return
 	}
-	if !a.authenticated(r) {
+	auth, e := a.authenticated(r)
+	if e != nil {
+		fail(w, 503, "Service temporarily unavailable.")
+		return
+	}
+	if !auth {
 		fail(w, 401, "Please sign in.")
 		return
 	}
@@ -551,12 +599,22 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			}
 			offset = n
 		}
-		a.mu.Lock()
-		list := make([]Record, 0, len(a.records))
-		for _, r := range a.records {
-			list = append(list, r)
+		var list []Record
+		if a.remote != nil {
+			var e error
+			list, e = a.remote.list()
+			if e != nil {
+				fail(w, 503, "Service temporarily unavailable.")
+				return
+			}
+		} else {
+			a.mu.Lock()
+			list = make([]Record, 0, len(a.records))
+			for _, r := range a.records {
+				list = append(list, r)
+			}
+			a.mu.Unlock()
 		}
-		a.mu.Unlock()
 		sort.Slice(list, func(i, j int) bool {
 			if list[i].CreatedAt == list[j].CreatedAt {
 				return list[i].ID > list[j].ID
@@ -582,6 +640,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	id, e := str(b, "id", 24, true)
 	if e != nil || !idRE.MatchString(id) {
 		fail(w, 400, "Invalid reference.")
+		return
+	}
+	if a.remote != nil {
+		a.remoteChange(w, action, id, b)
 		return
 	}
 	a.mu.Lock()
@@ -649,6 +711,9 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeContent(w, r, "menu.js", time.Time{}, bytes.NewReader(a.menuJS))
 		return
+	case "/admin/":
+		http.Redirect(w, r, "/admin", http.StatusPermanentRedirect)
+		return
 	case "/admin", "/admin.html":
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		w.Header().Set("Cache-Control", "no-store")
@@ -678,7 +743,22 @@ func main() {
 		port = "3000"
 	}
 	secure := os.Getenv("COOKIE_SECURE") != "false"
-	a, e := newApp(file, os.Getenv("ADMIN_PASSWORD"), os.Getenv("PUBLIC_ORIGIN"), secure)
+	password, origin := os.Getenv("ADMIN_PASSWORD"), os.Getenv("PUBLIC_ORIGIN")
+	var remote *remoteStore
+	unavailable := false
+	if os.Getenv("CAFE_STORAGE") == "redis" || os.Getenv("VERCEL") == "1" {
+		var err error
+		remote, err = newRemote(os.Getenv("UPSTASH_REDIS_REST_URL"), os.Getenv("UPSTASH_REDIS_REST_TOKEN"), os.Getenv("CAFE_REDIS_PREFIX"))
+		if err != nil || len(password) < 16 || len(password) > 500 {
+			unavailable = true
+			log.Print("Cloud booking API disabled: set Redis credentials and a strong ADMIN_PASSWORD")
+		}
+	}
+	a, e := newAppMode(file, password, origin, secure, remote, unavailable)
+	if e != nil && (os.Getenv("CAFE_STORAGE") == "redis" || os.Getenv("VERCEL") == "1") {
+		log.Print("Cloud configuration invalid; serving public pages only")
+		a, e = newAppMode(file, "", "", true, nil, true)
+	}
 	if e != nil {
 		log.Fatal(e)
 	}
@@ -700,4 +780,70 @@ func main() {
 		log.Fatal(err)
 	}
 	<-done
+}
+
+func (a *App) checkRate(w http.ResponseWriter, r *http.Request, key string, per, global int, msg string) bool {
+	for _, v := range []struct {
+		k string
+		n int
+	}{{key + ":" + a.peer(r), per}, {key + ":global", global}} {
+		ok, e := a.rate(v.k, v.n)
+		if e != nil {
+			fail(w, 503, "Service temporarily unavailable.")
+			return false
+		}
+		if !ok {
+			fail(w, 429, msg)
+			return false
+		}
+	}
+	return true
+}
+func (a *App) remoteChange(w http.ResponseWriter, action, id string, b map[string]any) {
+	if action == "delete" {
+		ok, e := a.remote.delete(id)
+		if e != nil {
+			fail(w, 503, "Service temporarily unavailable.")
+			return
+		}
+		if !ok {
+			fail(w, 404, "Request not found.")
+			return
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return
+	}
+	status, e := str(b, "status", 20, true)
+	if e != nil || !statuses[status] {
+		fail(w, 400, "Invalid status.")
+		return
+	}
+	note, e := str(b, "ownerNote", 1500, false)
+	if e != nil {
+		fail(w, 400, e.Error())
+		return
+	}
+	rec, raw, ok, e := a.remote.get(id)
+	if e != nil {
+		fail(w, 503, "Service temporarily unavailable.")
+		return
+	}
+	if !ok {
+		fail(w, 404, "Request not found.")
+		return
+	}
+	rec.Status = status
+	rec.OwnerNote = note
+	t := time.Now().UTC().Format(time.RFC3339Nano)
+	rec.UpdatedAt = &t
+	ok, e = a.remote.update(rec, raw)
+	if e != nil {
+		fail(w, 503, "Service temporarily unavailable.")
+		return
+	}
+	if !ok {
+		fail(w, 409, "Record changed. Refresh and try again.")
+		return
+	}
+	reply(w, 200, map[string]Record{"record": rec})
 }
