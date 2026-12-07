@@ -5,3 +5,6 @@ indian-cafe
 *.exe
 
 .vercel/
+
+requests*.json
+*backup*.json

@@ -6,13 +6,9 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-3000}:3000"
     environment:
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set a strong ADMIN_PASSWORD in .env}"
-      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
       TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
-      CAFE_STORAGE: "${CAFE_STORAGE:-file}"
-      UPSTASH_REDIS_REST_URL: "${UPSTASH_REDIS_REST_URL:-}"
-      UPSTASH_REDIS_REST_TOKEN: "${UPSTASH_REDIS_REST_TOKEN:-}"
-      CAFE_REDIS_PREFIX: "${CAFE_REDIS_PREFIX:-indiancafe:v1}"
       CAFE_DATA_FILE: /data/requests.json
       PORT: "3000"
     volumes:

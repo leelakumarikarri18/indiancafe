@@ -7,3 +7,6 @@ README.md
 *_test.go
 
 .vercel
+
+requests*.json
+*backup*.json

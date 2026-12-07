@@ -85,7 +85,6 @@ type App struct {
 	london                 *time.Location
 	static                 http.Handler
 	proxies                []*net.IPNet
-	remote                 *remoteStore
 	unavailable            bool
 	setupMessage           string
 }
@@ -98,9 +97,9 @@ var assetRE = regexp.MustCompile(`^/assets/(photos/[a-z0-9-]+\.webp|menus/[a-z-]
 var statuses = map[string]bool{"New": true, "Contacted": true, "Confirmed": true, "Completed": true, "Cancelled": true}
 
 func newApp(file, password, origin string, secure bool) (*App, error) {
-	return newAppMode(file, password, origin, secure, nil, false)
+	return newAppMode(file, password, origin, secure, false)
 }
-func newAppMode(file, password, origin string, secure bool, remote *remoteStore, unavailable bool) (*App, error) {
+func newAppMode(file, password, origin string, secure bool, unavailable bool) (*App, error) {
 	if !unavailable && (len(password) < 16 || len(password) > 500) {
 		return nil, errors.New("ADMIN_PASSWORD must contain 16–500 characters")
 	}
@@ -125,7 +124,6 @@ func newAppMode(file, password, origin string, secure bool, remote *remoteStore,
 		return nil, e
 	}
 	a := &App{file: file, password: password, origin: strings.TrimRight(origin, "/"), secure: secure, records: map[string]Record{}, sessions: map[string]time.Time{}, limits: map[string]limit{}, menu: menu, menuJS: append(append([]byte("window.CAFE_MENU = "), raw...), ';'), london: london, static: http.FileServer(http.FS(sub))}
-	a.remote = remote
 	a.unavailable = unavailable
 	if origin != "" {
 		u, e := url.Parse(origin)
@@ -149,9 +147,6 @@ func newAppMode(file, password, origin string, secure bool, remote *remoteStore,
 		}
 		a.proxies = append(a.proxies, n)
 	}
-	if remote != nil || unavailable {
-		return a, nil
-	}
 	b, e := os.ReadFile(file)
 	if e == nil {
 		var d diskData
@@ -172,10 +167,17 @@ func newAppMode(file, password, origin string, secure bool, remote *remoteStore,
 	}
 	f.Close()
 	os.Remove(f.Name())
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		if err = a.saveLocked(a.records); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 func (a *App) saveLocked(next map[string]Record) error {
-	b, e := json.Marshal(diskData{next})
+	b, e := json.MarshalIndent(diskData{next}, "", "  ")
 	if e != nil {
 		return e
 	}
@@ -185,7 +187,7 @@ func (a *App) saveLocked(next map[string]Record) error {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if _, e = f.Write(b); e != nil {
+	if _, e = f.Write(append(b, '\n')); e != nil {
 		return e
 	}
 	if e = f.Sync(); e != nil {
@@ -247,9 +249,7 @@ func (a *App) peer(r *http.Request) string {
 	return ip
 }
 func (a *App) rate(key string, max int) (bool, error) {
-	if a.remote != nil {
-		return a.remote.rate(key, max)
-	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -445,9 +445,7 @@ func (a *App) session(r *http.Request) string {
 	return digest(c.Value)
 }
 func (a *App) authenticated(r *http.Request) (bool, error) {
-	if a.remote != nil {
-		return a.remote.session(a.session(r))
-	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return time.Now().Before(a.sessions[a.session(r)]), nil
@@ -507,9 +505,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		rec.Reference = "IC-" + strings.ToUpper(rec.ID[:10])
 		rec.Status = "New"
 		rec.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		if a.remote != nil {
-			e = a.remote.insert(rec)
-		} else {
+		{
 			a.mu.Lock()
 			if _, ok := a.records[rec.ID]; !ok {
 				next := clone(a.records)
@@ -546,15 +542,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		token := hex.EncodeToString(nonce[:])
-		if a.remote != nil {
-			if e = a.remote.logout(a.session(r)); e == nil {
-				e = a.remote.login(digest(token))
-			}
-			if e != nil {
-				fail(w, 503, "Service temporarily unavailable.")
-				return
-			}
-		} else {
+		{
 			a.mu.Lock()
 			for k, t := range a.sessions {
 				if !time.Now().Before(t) {
@@ -570,12 +558,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "logout" {
-		if a.remote != nil {
-			if e := a.remote.logout(a.session(r)); e != nil {
-				fail(w, 503, "Service temporarily unavailable.")
-				return
-			}
-		} else {
+		{
 			a.mu.Lock()
 			delete(a.sessions, a.session(r))
 			a.mu.Unlock()
@@ -608,14 +591,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			offset = n
 		}
 		var list []Record
-		if a.remote != nil {
-			var e error
-			list, e = a.remote.list()
-			if e != nil {
-				fail(w, 503, "Service temporarily unavailable.")
-				return
-			}
-		} else {
+		{
 			a.mu.Lock()
 			list = make([]Record, 0, len(a.records))
 			for _, r := range a.records {
@@ -650,10 +626,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Invalid reference.")
 		return
 	}
-	if a.remote != nil {
-		a.remoteChange(w, action, id, b)
-		return
-	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	rec, ok := a.records[id]
@@ -720,13 +693,18 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "Deployment configuration incomplete.")
 			return
 		}
-		if a.remote != nil {
-			var pong string
-			if e := a.remote.cmd(&pong, "PING"); e != nil || pong != "PONG" {
-				fail(w, 503, "Persistent storage unavailable.")
-				return
-			}
+
+		if _, err := os.Stat(a.file); err != nil {
+			fail(w, 503, "JSON storage unavailable.")
+			return
 		}
+		f, err := os.CreateTemp(filepath.Dir(a.file), ".ready-")
+		if err != nil {
+			fail(w, 503, "JSON storage unavailable.")
+			return
+		}
+		f.Close()
+		os.Remove(f.Name())
 		reply(w, 200, map[string]bool{"ready": true})
 		return
 	case "/menu.js":
@@ -757,8 +735,8 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.static.ServeHTTP(w, r)
 }
 
-// Deployment configuration is resolved centrally so cloud mode never falls back
-// to ephemeral storage. Only variable names, never secret values, are reported.
+// Only a single long-running instance with a persistent local file is supported.
+// Never accept records on a stateless deployment that can discard the file.
 func configuredApp(get func(string) string) (*App, error) {
 	file := get("CAFE_DATA_FILE")
 	if file == "" {
@@ -766,54 +744,27 @@ func configuredApp(get func(string) string) (*App, error) {
 	}
 	password := get("ADMIN_PASSWORD")
 	origin := strings.TrimSpace(get("PUBLIC_ORIGIN"))
-	cloud := get("VERCEL") == "1" || get("CAFE_STORAGE") == "redis"
-	secure := get("COOKIE_SECURE") != "false" || cloud
-	if !cloud {
-		return newApp(file, password, origin, secure)
-	}
-	var problems []string
-	if len(password) < 16 || len(password) > 500 {
-		problems = append(problems, "ADMIN_PASSWORD must contain 16–500 characters")
-	}
-	endpoint, token := strings.TrimSpace(get("UPSTASH_REDIS_REST_URL")), strings.TrimSpace(get("UPSTASH_REDIS_REST_TOKEN"))
-	// Some Vercel marketplace integrations use the legacy KV variable names.
-	// Do not mix a URL from one credential pair with a token from another.
-	if endpoint == "" && token == "" {
-		endpoint, token = strings.TrimSpace(get("KV_REST_API_URL")), strings.TrimSpace(get("KV_REST_API_TOKEN"))
-	}
-	var remote *remoteStore
-	if endpoint == "" || token == "" {
-		problems = append(problems, "add UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN (or the complete KV_REST_API_URL / KV_REST_API_TOKEN pair)")
-	} else {
-		var err error
-		remote, err = newRemote(endpoint, token, get("CAFE_REDIS_PREFIX"))
-		if err != nil {
-			problems = append(problems, "check Redis HTTPS REST URL and token")
-		}
-	}
-	if origin != "" {
-		u, err := url.Parse(origin)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-			problems = append(problems, "PUBLIC_ORIGIN must be an HTTPS origin or left unset")
-			origin = ""
-		}
-	}
-	if len(problems) == 0 {
-		a, err := newAppMode(file, password, origin, true, remote, false)
+	secure := get("COOKIE_SECURE") != "false" || get("VERCEL") == "1"
+	var problem string
+	switch {
+	case get("VERCEL") == "1":
+		problem = "This deployment cannot persist local JSON files. Run the complete website with Docker Compose on a server with a persistent volume."
+	case len(password) < 16 || len(password) > 500:
+		problem = "Set ADMIN_PASSWORD to a unique password of 16–500 characters in .env and restart Docker Compose."
+	default:
+		a, err := newApp(file, password, origin, secure)
 		if err == nil {
 			return a, nil
 		}
-		problems = append(problems, "check TRUSTED_PROXY_CIDRS and deployment configuration")
+		log.Printf("Local configuration/storage startup error: %v", err)
+		problem = "Check PUBLIC_ORIGIN, COOKIE_SECURE, TRUSTED_PROXY_CIDRS and the writable JSON data volume. See the server logs. Existing data will not be overwritten if invalid."
 	}
-	// Serve the website even when configuration is incomplete. Never accept a
-	// booking or owner login until durable storage and authentication are set up.
-	message := "Deployment setup required: " + strings.Join(problems, "; ") + ". Set these for Production in Vercel, then redeploy."
-	log.Print(message)
-	a, err := newAppMode(file, "", "", true, nil, true)
+	log.Print(problem)
+	a, err := newAppMode(file, "", "", secure, true)
 	if err != nil {
 		return nil, err
 	}
-	a.setupMessage = message
+	a.setupMessage = "Deployment setup required: " + problem
 	return a, nil
 }
 func main() {
@@ -854,9 +805,6 @@ func (a *App) checkRate(w http.ResponseWriter, r *http.Request, key string, per,
 		if e != nil {
 			log.Print("Rate-limit storage unavailable")
 			msg := "Service temporarily unavailable."
-			if key == "login" && a.remote != nil {
-				msg = "Owner storage unavailable. Check Redis REST URL and full-access token in Vercel, then redeploy if changed."
-			}
 			fail(w, 503, msg)
 			return false
 		}
@@ -866,52 +814,4 @@ func (a *App) checkRate(w http.ResponseWriter, r *http.Request, key string, per,
 		}
 	}
 	return true
-}
-func (a *App) remoteChange(w http.ResponseWriter, action, id string, b map[string]any) {
-	if action == "delete" {
-		ok, e := a.remote.delete(id)
-		if e != nil {
-			fail(w, 503, "Service temporarily unavailable.")
-			return
-		}
-		if !ok {
-			fail(w, 404, "Request not found.")
-			return
-		}
-		reply(w, 200, map[string]bool{"ok": true})
-		return
-	}
-	status, e := str(b, "status", 20, true)
-	if e != nil || !statuses[status] {
-		fail(w, 400, "Invalid status.")
-		return
-	}
-	note, e := str(b, "ownerNote", 1500, false)
-	if e != nil {
-		fail(w, 400, e.Error())
-		return
-	}
-	rec, raw, ok, e := a.remote.get(id)
-	if e != nil {
-		fail(w, 503, "Service temporarily unavailable.")
-		return
-	}
-	if !ok {
-		fail(w, 404, "Request not found.")
-		return
-	}
-	rec.Status = status
-	rec.OwnerNote = note
-	t := time.Now().UTC().Format(time.RFC3339Nano)
-	rec.UpdatedAt = &t
-	ok, e = a.remote.update(rec, raw)
-	if e != nil {
-		fail(w, 503, "Service temporarily unavailable.")
-		return
-	}
-	if !ok {
-		fail(w, 409, "Record changed. Refresh and try again.")
-		return
-	}
-	reply(w, 200, map[string]Record{"record": rec})
 }
