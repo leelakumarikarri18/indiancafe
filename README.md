@@ -2,6 +2,23 @@
 
 Complete café website and owner portal, with all existing menu items, photographs, opening animation, bookings, enquiries and contact map. Go serves embedded HTML, CSS, JavaScript, images and menu data. No external database or JavaScript build tools are required.
 
+## Fix: Multiple configuration files found (vercel.mjs, vercel.json)
+
+The only Vercel config in this release is `vercel-proxy/vercel.mjs`. Copying an updated ZIP over an older Git working tree does not remove obsolete files. After extracting the project into your existing repository, run these commands from the project root (Node.js required):
+
+```sh
+node scripts/fix-vercel-config.mjs --clean
+node scripts/fix-vercel-config.mjs
+git add -A
+git status
+git commit -m "Fix duplicate Vercel configuration"
+git push origin main
+```
+
+Review `git status` before committing; never commit private `.env` files, customer records or backups. The cleanup script only removes obsolete Vercel configuration files in the root and proxy directories. It preserves the canonical config, Docker files and customer storage. If your Git branch is not `main`, push your actual deployment branch instead.
+
+In Vercel Settings → Build and Deployment, set Root Directory to `vercel-proxy` (relative to the Git repository root), Framework Preset to Other, and remove old custom build/install/output overrides. Set `CAFE_BACKEND_URL` to your existing public HTTPS Docker origin in Environment Variables. Deploy the new Git commit, not the older failed commit. See the full Vercel instructions below for the Docker origin setup.
+
 ## Start with Docker Compose
 
 Requires Docker Engine with the Compose plugin (or Docker Desktop).
