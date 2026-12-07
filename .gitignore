@@ -8,3 +8,5 @@ indian-cafe
 
 requests*.json
 *backup*.json
+
+node_modules/

@@ -77,3 +77,38 @@ func TestCorruptFilePreserved(t *testing.T) {
 		t.Fatal("corrupt file overwritten", err)
 	}
 }
+
+func TestVercelOriginThroughProxy(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "requests.json")
+	env := map[string]string{"ADMIN_PASSWORD": testPassword, "COOKIE_SECURE": "true", "PUBLIC_ORIGIN": "https://indiancafeuk.vercel.app, https://origin.indiancafe.uk, https://indiancafe.uk", "CAFE_DATA_FILE": file}
+	a, err := configuredApp(func(k string) string { return env[k] })
+	if err != nil || a.unavailable {
+		t.Fatalf("setup: %v", err)
+	}
+	for _, origin := range []string{"https://indiancafeuk.vercel.app", "https://indiancafe.uk", "https://origin.indiancafe.uk", "https://other.vercel.app", "http://indiancafeuk.vercel.app"} {
+		r := httptest.NewRequest("POST", "https://origin.indiancafe.uk/api/cafe?action=login", strings.NewReader(`{"password":"`+testPassword+`"}`))
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Cafe-Request", "1")
+		r.Header.Set("X-Forwarded-Host", "indiancafeuk.vercel.app")
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		if origin == "https://other.vercel.app" || strings.HasPrefix(origin, "http:") {
+			if w.Code != 403 {
+				t.Fatal(origin, w.Code)
+			}
+			continue
+		}
+		if w.Code != 200 || !strings.Contains(w.Header().Get("Set-Cookie"), "Secure") || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal(origin, w.Code, w.Header())
+		}
+		request(t, a, "list", "", strings.Split(w.Header().Get("Set-Cookie"), ";")[0], 200)
+	}
+	for _, path := range []string{"/admin.html", "/menu.js", "/readyz"} {
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, httptest.NewRequest("GET", "https://origin.indiancafe.uk"+path, nil))
+		if w.Code != 200 {
+			t.Fatal(path, w.Code)
+		}
+	}
+}

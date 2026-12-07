@@ -65,11 +65,45 @@ TRUSTED_PROXY_CIDRS=
 
 Use your actual canonical HTTPS origin. Redirect other hostnames to it. Configure the proxy to preserve the host and handle forwarded IPs safely; only set `TRUSTED_PROXY_CIDRS` to the verified actual proxy IP/range seen by the application. Otherwise all requests arriving through that proxy share its rate limit. Restart with `docker compose up --build -d` after changing `.env`. TLS certificates and reverse proxy setup depend on the hosting environment and are not bundled.
 
-### Vercel compatibility
+## Keep your Vercel website address (recommended for the reported error)
 
-This release intentionally removes the previous native Vercel container deployment configuration. Vercel Functions have stateless, temporary filesystems and cannot provide the persistent Docker volume this application requires. A direct Vercel deployment is not supported for live JSON-only bookings. The server deliberately rejects owner login and submissions when `VERCEL=1` rather than risk losing customer records. The website and login screen may still render in this state.
+Vercel cannot persist a local JSON file across function instances. This project now uses Vercel only as a reverse proxy; all website pages, menu assets, API requests and admin sessions are handled by the same Go service on Docker. No Redis, database, Vercel Blob or temporary storage is used. Do not deploy the Go binary as a Vercel Function. The original protective guard remains for accidental direct execution on Vercel.
 
-Move the entire site to a persistent Docker host and point your custom domain there. If you need to retain a Vercel frontend/domain, a separate deployment that proxies to a persistent backend would need configuration and testing; this ZIP is designed for the single Docker host approach. See https://vercel.com/kb/guide/does-vercel-support-docker-deployments and https://vercel.com/i/can-you-run-docker-compose-on-vercel.
+### 1. Deploy the Docker origin
+
+Use a VPS or persistent Docker host. Choose a DNS hostname for the origin, for example `origin.indiancafe.uk` (example only; create an A/AAAA record pointing to your server). Do not use the Vercel hostname as the origin. Copy `.env.example` to `.env` and configure:
+
+```dotenv
+ADMIN_PASSWORD=replace-with-your-own-unique-long-password
+COOKIE_SECURE=true
+PUBLIC_ORIGIN=https://indiancafeuk.vercel.app,https://origin.indiancafe.uk
+CAFE_ORIGIN_HOST=origin.indiancafe.uk
+BIND_ADDRESS=127.0.0.1
+HOST_PORT=3000
+TRUSTED_PROXY_CIDRS=
+```
+
+Add `https://indiancafe.uk` to the comma-separated PUBLIC_ORIGIN list if that domain is also attached to the Vercel project. Only exact HTTPS origins are allowed; do not use wildcards. Set the actual admin password privately on Docker, not in Vercel. Keep the existing Compose project name and data volume if upgrading.
+
+For a dedicated host with ports 80 and 443 free and DNS already configured, use the included Caddy HTTPS gateway:
+
+```sh
+docker compose -f compose.yaml -f compose.https.yaml up --build -d
+docker compose -f compose.yaml -f compose.https.yaml logs -f cafe caddy
+```
+
+Alternatively, if an HTTPS reverse proxy is already installed, run `docker compose up --build -d` and configure that proxy for your origin hostname to forward to `127.0.0.1:3000`. Do not launch another gateway on occupied ports. Keep port 3000 private. Test `https://origin.indiancafe.uk/readyz` first; it must return HTTP 200 with `{"ready":true}`. Test owner login on the origin before proceeding.
+
+### 2. Configure and redeploy Vercel
+
+1. Push this project directory to your existing repository. Remove any obsolete `vercel.json`, `vercel.ts`, legacy Vercel handlers or build configuration from earlier versions (this project includes `vercel.mjs`).
+2. In the Vercel project settings select Framework Preset **Other**, use the directory containing `vercel.mjs` as Root Directory, and clear outdated custom install/build/output overrides. The config selects the safe `vercel-static` directory and proxies all application paths to Docker.
+3. In Settings → Environment Variables add `CAFE_BACKEND_URL` with the actual HTTPS origin, e.g. `https://origin.indiancafe.uk` (no path, trailing path, credentials or port). Set it for Production; configure Preview separately if required. Redeploy after setting it. The build intentionally fails if this variable is missing or invalid, rather than silently publishing a broken booking service.
+4. Check `https://indiancafeuk.vercel.app/readyz`, then open `https://indiancafeuk.vercel.app/admin.html`. Sign in using the password set on Docker. Submit a test booking, verify that it appears in admin, restart Docker, sign in again and verify that the record remains. Delete only the test record. Menu, map and assets are delivered by Docker via the Vercel proxy.
+
+The browser uses same-origin requests, and the Go server keeps secure HttpOnly cookies and no-store API responses. No cross-origin browser access is necessary. Preview deployment URLs are not automatically trusted; explicitly allow a preview origin in Docker only if needed. By default the backend does not trust forwarded client IPs. When using Caddy/Vercel, clients can therefore share the conservative per-peer limit; configure a verified trusted proxy chain (Caddy and actual upstream proxies) if necessary, never trust arbitrary forwarded headers. API requests are not cached. Do not enable Vercel external rewrite caching for the owner or booking APIs. Vercel must be able to reach the origin over publicly trusted HTTPS.
+
+Vercel documentation: https://vercel.com/docs/routing/rewrites and https://vercel.com/docs/project-configuration/vercel-ts. The ZIP does not provision a VPS, DNS or Vercel account. A live Docker origin and the Vercel environment setting are required; the ZIP by itself cannot make Vercel's local filesystem persistent.
 
 ## Run without Docker (development)
 

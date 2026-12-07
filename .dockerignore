@@ -10,3 +10,7 @@ README.md
 
 requests*.json
 *backup*.json
+
+node_modules
+vercel-static
+vercel.mjs

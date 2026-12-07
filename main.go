@@ -74,19 +74,20 @@ type limit struct {
 	Until time.Time
 }
 type App struct {
-	mu                     sync.Mutex
-	records                map[string]Record
-	sessions               map[string]time.Time
-	limits                 map[string]limit
-	file, password, origin string
-	secure                 bool
-	menu                   map[string]MenuItem
-	menuJS                 []byte
-	london                 *time.Location
-	static                 http.Handler
-	proxies                []*net.IPNet
-	unavailable            bool
-	setupMessage           string
+	mu             sync.Mutex
+	records        map[string]Record
+	sessions       map[string]time.Time
+	limits         map[string]limit
+	file, password string
+	allowedOrigins map[string]bool
+	secure         bool
+	menu           map[string]MenuItem
+	menuJS         []byte
+	london         *time.Location
+	static         http.Handler
+	proxies        []*net.IPNet
+	unavailable    bool
+	setupMessage   string
 }
 
 var uuidRE = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -123,16 +124,10 @@ func newAppMode(file, password, origin string, secure bool, unavailable bool) (*
 	if e != nil {
 		return nil, e
 	}
-	a := &App{file: file, password: password, origin: strings.TrimRight(origin, "/"), secure: secure, records: map[string]Record{}, sessions: map[string]time.Time{}, limits: map[string]limit{}, menu: menu, menuJS: append(append([]byte("window.CAFE_MENU = "), raw...), ';'), london: london, static: http.FileServer(http.FS(sub))}
+	a := &App{file: file, password: password, secure: secure, records: map[string]Record{}, sessions: map[string]time.Time{}, limits: map[string]limit{}, menu: menu, menuJS: append(append([]byte("window.CAFE_MENU = "), raw...), ';'), london: london, static: http.FileServer(http.FS(sub))}
 	a.unavailable = unavailable
-	if origin != "" {
-		u, e := url.Parse(origin)
-		if e != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-			return nil, errors.New("PUBLIC_ORIGIN must be a plain http(s) origin")
-		}
-		if secure && u.Scheme != "https" {
-			return nil, errors.New("Secure cookies require an HTTPS PUBLIC_ORIGIN")
-		}
+	if e := a.setOrigins(origin); e != nil {
+		return nil, e
 	}
 	if unavailable {
 		return a, nil
@@ -175,6 +170,27 @@ func newAppMode(file, password, origin string, secure bool, unavailable bool) (*
 		return nil, err
 	}
 	return a, nil
+}
+
+// Accept only explicitly configured browser origins, never arbitrary forwarded hosts.
+func (a *App) setOrigins(values string) error {
+	origins := map[string]bool{}
+	for _, value := range strings.Split(values, ",") {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		u, err := url.Parse(value)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.User != nil || strings.ContainsAny(u.Host, "* ") {
+			return errors.New("PUBLIC_ORIGIN must contain exact plain http(s) origins")
+		}
+		if a.secure && u.Scheme != "https" {
+			return errors.New("Secure cookies require HTTPS PUBLIC_ORIGIN")
+		}
+		origins[u.Scheme+"://"+u.Host] = true
+	}
+	a.allowedOrigins = origins
+	return nil
 }
 func (a *App) saveLocked(next map[string]Record) error {
 	b, e := json.MarshalIndent(diskData{next}, "", "  ")
@@ -429,8 +445,8 @@ func (a *App) validPost(r *http.Request) bool {
 		return false
 	}
 	if o := r.Header.Get("Origin"); o != "" {
-		if a.origin != "" {
-			return o == a.origin
+		if len(a.allowedOrigins) != 0 {
+			return a.allowedOrigins[o]
 		}
 		u, e := url.Parse(o)
 		return e == nil && u.Host == r.Host && (u.Scheme == "http" || u.Scheme == "https")
@@ -748,7 +764,7 @@ func configuredApp(get func(string) string) (*App, error) {
 	var problem string
 	switch {
 	case get("VERCEL") == "1":
-		problem = "This deployment cannot persist local JSON files. Run the complete website with Docker Compose on a server with a persistent volume."
+		problem = "Direct Vercel execution is disabled to protect bookings. Deploy the Docker origin with a persistent volume and configure CAFE_BACKEND_URL in Vercel."
 	case len(password) < 16 || len(password) > 500:
 		problem = "Set ADMIN_PASSWORD to a unique password of 16–500 characters in .env and restart Docker Compose."
 	default:

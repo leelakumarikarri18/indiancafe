@@ -1,0 +1,3 @@
+{$CAFE_ORIGIN_HOST} {
+    reverse_proxy cafe:3000
+}

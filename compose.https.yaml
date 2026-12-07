@@ -1,0 +1,20 @@
+# Optional HTTPS gateway for a dedicated Docker host (ports 80 and 443 must be free).
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      cafe:
+        condition: service_healthy
+    environment:
+      CAFE_ORIGIN_HOST: "${CAFE_ORIGIN_HOST:?Set CAFE_ORIGIN_HOST to your Docker origin DNS hostname}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  caddy-data:
+  caddy-config:
