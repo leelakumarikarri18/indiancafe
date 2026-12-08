@@ -2,40 +2,68 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
-import {forward,backendOrigin} from './lib/cafe-proxy.mjs';
+import {createCafeHandlers} from './lib/cafe-api.mjs';
 import cafe from './api/cafe.mjs';
 import readiness from './api/readiness.mjs';
-const front='https://indiancafeuk.vercel.app', origin='https://origin.example.com';
-const request=(action,init)=>new Request(`${front}/api/cafe?action=${action}`,init);
-const opts={originValue:origin};
-test('static config, public output and build do not need an origin',()=>{
-  const c=JSON.parse(readFileSync('vercel.json','utf8'));
-  assert.equal(c.framework,null); assert.equal(c.outputDirectory,'public');
-  assert.ok(!existsSync('vercel.mjs'));
-  for(const r of c.rewrites) { assert.equal(typeof r.source,'string');assert.equal(typeof r.destination,'string'); assert.ok(r.destination.startsWith('/')); }
-  const env={...process.env}; delete env.CAFE_BACKEND_URL;
-  const build=spawnSync(process.execPath,['scripts/build-vercel.mjs'],{env,encoding:'utf8'}); assert.equal(build.status,0,build.stderr);
-  assert.equal(typeof cafe.fetch,'function'); assert.equal(typeof readiness.fetch,'function');
+
+const front='https://indiancafeuk.vercel.app';
+const env={ADMIN_PASSWORD:'test-password-which-is-long-enough',BLOB_READ_WRITE_TOKEN:'test-token',PUBLIC_ORIGIN:front};
+const fixed=new Date('2026-12-08T12:00:00.000Z');
+class MemoryStore{
+  records={};
+  async read(){return {records:structuredClone(this.records),etag:'test',exists:true};}
+  async mutate(change){const records=structuredClone(this.records),outcome=change(records);if(outcome.changed)this.records=records;return outcome.value;}
+}
+const makeRequest=(action,{method='GET',data,cookie,headers={}}={})=>new Request(`${front}/api/cafe?action=${action}`,{
+  method,headers:{...(data===undefined?{}:{'content-type':'application/json','x-cafe-request':'1','origin':front}),...(cookie?{cookie}:{}),...headers},
+  ...(data===undefined?{}:{body:JSON.stringify(data)})
 });
-test('validates HTTPS origin and fails closed if missing or invalid',async()=>{
-  assert.equal(backendOrigin(origin+'/'),origin);
-  for(const value of ['', 'http://example.com', 'https://example.vercel.app', 'https://origin.example.com/api','https://localhost','https://user:pass@example.com']) {
-    assert.throws(()=>backendOrigin(value));
-    const r=await forward(request('session'),'/api/cafe',{originValue:value,fetcher:()=>assert.fail('should not connect')});assert.equal(r.status,503);assert.match(r.headers.get('cache-control'),/no-store/);
+
+test('static config and Vercel functions build without a Docker origin',()=>{
+  const config=JSON.parse(readFileSync('vercel.json','utf8'));
+  assert.equal(config.framework,null);assert.equal(config.outputDirectory,'public');assert.ok(!existsSync('vercel.mjs'));
+  for(const route of config.rewrites)assert.ok(route.destination.startsWith('/'));
+  const build=spawnSync(process.execPath,['scripts/build-vercel.mjs'],{encoding:'utf8'});assert.equal(build.status,0,build.stderr);
+  assert.equal(typeof cafe.fetch,'function');assert.equal(typeof readiness.fetch,'function');
+});
+
+test('fails closed until password and private Blob storage are configured',async()=>{
+  const store=new MemoryStore();
+  for(const badEnv of [{BLOB_READ_WRITE_TOKEN:'x'},{ADMIN_PASSWORD:env.ADMIN_PASSWORD}]){
+    const handlers=createCafeHandlers({store,env:badEnv,clock:()=>fixed});
+    assert.equal((await handlers.readiness()).status,503);
+    assert.equal((await handlers.cafe(makeRequest('session'))).status,503);
   }
 });
-test('forwards body, query, browser origin and cookie; returns secure session cookie',async()=>{
-  const data=JSON.stringify({password:'test-only-password'});
-  const r=await forward(request('login',{method:'POST',headers:{'content-type':'application/json','origin':front,'x-cafe-request':'1','cookie':'cafe_session=old','x-forwarded-for':'spoofed'},body:data}),'/api/cafe',{...opts,fetcher:async(u,init)=>{
-    assert.equal(u.href,origin+'/api/cafe?action=login');assert.equal(init.body.toString(),data);assert.equal(init.headers.get('origin'),front);assert.equal(init.headers.get('cookie'),'cafe_session=old');assert.equal(init.headers.get('x-forwarded-for'),null);assert.equal(init.redirect,'manual');
-    return Response.json({ok:true},{headers:{'set-cookie':'cafe_session=abc; Path=/api/cafe; Secure; HttpOnly; SameSite=Strict'}});
-  }});
-  assert.equal(r.status,200);assert.match(r.headers.get('set-cookie'),/HttpOnly/);assert.match(r.headers.get('cache-control'),/no-store/);
+
+test('owner login uses a signed secure cookie and protects owner operations',async()=>{
+  const store=new MemoryStore(),handlers=createCafeHandlers({store,env,clock:()=>fixed,randomBytes:n=>Buffer.alloc(n,7)});
+  assert.deepEqual(await (await handlers.readiness()).json(),{ready:true});
+  assert.equal((await handlers.cafe(makeRequest('session'))).status,401);
+  assert.equal((await handlers.cafe(makeRequest('login',{method:'POST',data:{password:'wrong-password-value'}}))).status,401);
+  const login=await handlers.cafe(makeRequest('login',{method:'POST',data:{password:env.ADMIN_PASSWORD}}));
+  assert.equal(login.status,200);const setCookie=login.headers.get('set-cookie');assert.match(setCookie,/Secure/);assert.match(setCookie,/HttpOnly/);assert.match(setCookie,/SameSite=Strict/);
+  const cookie=setCookie.split(';')[0];assert.equal((await handlers.cafe(makeRequest('session',{cookie}))).status,200);
+  const tampered=cookie.slice(0,-1)+(cookie.endsWith('a')?'b':'a');assert.equal((await handlers.cafe(makeRequest('session',{cookie:tampered}))).status,401);
 });
-test('preserves API errors and readiness; rejects redirects, excessive bodies and outage',async()=>{
-  const denied=await forward(request('session'),'/api/cafe',{...opts,fetcher:async()=>Response.json({error:'Unauthorized'},{status:401})});assert.equal(denied.status,401);
-  const ready=await forward(new Request(front+'/readyz'),'/readyz',{...opts,fetcher:async(u)=>{assert.equal(u.href,origin+'/readyz');return Response.json({ready:true});}});assert.deepEqual(await ready.json(),{ready:true});
-  const redirect=await forward(request('session'),'/api/cafe',{...opts,fetcher:async()=>Response.redirect('https://other.example')});assert.equal(redirect.status,502);
-  const offline=await forward(request('session'),'/api/cafe',{...opts,fetcher:async()=>{throw Error('offline')}});assert.equal(offline.status,503);
-  const large=await forward(request('submit',{method:'POST',body:'x'.repeat(65537)}),'/api/cafe',{...opts,fetcher:()=>assert.fail('must not forward')});assert.equal(large.status,413);
+
+test('submits idempotently, lists, updates and deletes persistent bookings',async()=>{
+  const store=new MemoryStore(),handlers=createCafeHandlers({store,env,clock:()=>fixed,randomBytes:n=>Buffer.alloc(n,3)});
+  const login=await handlers.cafe(makeRequest('login',{method:'POST',data:{password:env.ADMIN_PASSWORD}})),cookie=login.headers.get('set-cookie').split(';')[0];
+  const submission={type:'booking',name:'Test Customer',phone:'+44 7700 900123',email:'test@example.com',notes:'Window table',date:'2026-12-09',time:'18:30',guests:'2',consent:true,requestToken:'123e4567-e89b-42d3-a456-426614174000',items:[]};
+  const first=await handlers.cafe(makeRequest('submit',{method:'POST',data:submission})),second=await handlers.cafe(makeRequest('submit',{method:'POST',data:submission}));
+  assert.equal(first.status,201);assert.equal(second.status,201);assert.equal((await first.json()).reference,(await second.json()).reference);assert.equal(Object.keys(store.records).length,1);
+  const listed=await (await handlers.cafe(makeRequest('list',{cookie}))).json();assert.equal(listed.records.length,1);assert.equal(listed.records[0].status,'New');
+  const id=listed.records[0].id,updated=await handlers.cafe(makeRequest('update',{method:'POST',cookie,data:{id,status:'Confirmed',ownerNote:'Called customer'}}));
+  assert.equal(updated.status,200);assert.equal((await updated.json()).record.status,'Confirmed');
+  const deleted=await handlers.cafe(makeRequest('delete',{method:'POST',cookie,data:{id}}));assert.equal(deleted.status,200);assert.equal(Object.keys(store.records).length,0);
+});
+
+test('rejects cross-site or malformed writes and invalid enquiry data',async()=>{
+  const handlers=createCafeHandlers({store:new MemoryStore(),env,clock:()=>fixed});
+  assert.equal((await handlers.cafe(makeRequest('submit',{method:'POST',data:{},headers:{origin:'https://evil.example'}}))).status,403);
+  const missingHeader=new Request(`${front}/api/cafe?action=submit`,{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+  assert.equal((await handlers.cafe(missingHeader)).status,403);
+  const invalid={type:'booking',name:'A',phone:'bad',consent:true,requestToken:'123e4567-e89b-42d3-a456-426614174000'};
+  assert.equal((await handlers.cafe(makeRequest('submit',{method:'POST',data:invalid}))).status,400);
 });

@@ -1,2 +1,2 @@
-import { forward } from '../lib/cafe-proxy.mjs';
-export default { fetch(request) { return forward(request, '/api/cafe'); } };
+import {handleCafeRequest} from '../lib/cafe-api.mjs';
+export default {fetch:handleCafeRequest};

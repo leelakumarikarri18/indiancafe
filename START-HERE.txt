@@ -30,8 +30,7 @@ The root must contain vercel.json ONLY. Redeploy the latest commit.
 
 VERCEL SETTINGS: Framework Other; Root Directory ./; clear old build/output
 command overrides so vercel.json supplies them; Node 22.x.
-For live owner login and bookings, set CAFE_BACKEND_URL to the actual HTTPS
-Docker origin and include the Vercel public domain in Docker PUBLIC_ORIGIN.
-The public website builds without an origin, but persistent JSON cannot run
-on Vercel Functions alone. For a single-server setup use Docker directly.
-See README.md for server setup. Do not delete the Docker volume or commit .env.
+For live owner login and bookings, create a PRIVATE Vercel Blob store connected
+to the project and set ADMIN_PASSWORD as a secret Production variable.
+Remove the obsolete CAFE_BACKEND_URL and Docker-only variables from Vercel.
+See README.md for setup. Never commit .env, passwords or Blob tokens.

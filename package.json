@@ -1,1 +1,1 @@
-{"name":"indian-cafe","version":"1.0.0","private":true,"scripts":{"build":"node scripts/build-vercel.mjs","test":"node --test vercel.test.mjs scripts/fix-vercel-config.test.mjs"},"engines":{"node":"22.x"}}
+{"name":"indian-cafe","version":"1.0.0","private":true,"scripts":{"build":"node scripts/build-vercel.mjs","test":"node --test vercel.test.mjs scripts/fix-vercel-config.test.mjs"},"engines":{"node":"22.x"},"dependencies":{"@vercel/blob":"^2.9.0"}}

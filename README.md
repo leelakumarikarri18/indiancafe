@@ -1,12 +1,12 @@
-# Indian Cafe — Go + Docker + JSON file storage
+# Indian Cafe — Vercel + private Blob storage (Docker optional)
 
-Complete café website and owner portal, with all existing menu items, photographs, opening animation, bookings, enquiries and contact map. Go serves embedded HTML, CSS, JavaScript, images and menu data. No external database or JavaScript build tools are required.
+Complete café website and owner portal, with menu items, photographs, bookings, enquiries and contact map. The production Vercel deployment uses Node functions and a private Vercel Blob store. The original Go/Docker application remains available for local or self-hosted use.
 
-## Fix: duplicate Vercel configurations (read START-HERE.txt first)
+## Vercel deployment
 
-This version removes dynamic `vercel.mjs` routing. A conventional root `vercel.json` serves the public website from `public/` and uses fixed internal routes. Two lightweight Vercel functions forward API and readiness requests to the same Go application on Docker. The complete application still runs on Docker without Vercel or Node.js. Vercel is optional; it never stores bookings. Its website build does not require the Docker origin to be online or configured, but booking and owner APIs require that origin at runtime.
+The root `vercel.json` serves the website from `public/`. Vercel functions in `api/` implement booking submission, owner login, listing, updates and deletion. Customer records are stored in a private Vercel Blob object with consistent reads and ETag-protected writes. No Docker origin or `CAFE_BACKEND_URL` is used.
 
-When upgrading, extract the project contents into the repository root (not a nested `indian-cafe` directory), preserving `.env` and the existing Docker volume. Review stale deployment files with `node scripts/fix-vercel-config.mjs`; remove obsolete configurations with `node scripts/fix-vercel-config.mjs --clean`, then run the check again. In particular, **delete the old root `vercel.mjs` from Git**; merely copying new files does not delete old files. Review `git status` and remove obsolete API handlers from previous versions (only `api/cafe.mjs` and `api/readiness.mjs` should remain in `api/`). Never commit secrets or customer data.
+Keep exactly one root configuration: `vercel.json`. Never commit passwords, Blob tokens or customer data.
 
 ## Start with Docker Compose
 
@@ -55,62 +55,17 @@ Restore by stopping the container, copying a verified backup into its data direc
 
 Existing JSON data from previous releases uses the same `{"records":{...}}` structure. Keep the old volume or copy the verified file while the server is stopped. Existing records from an external storage service are not automatically migrated; export and migrate separately before retiring the service.
 
-## Production deployment (VPS or Docker hosting with persistent disk)
+## Production deployment on Vercel
 
-Use a long-running Docker server with a persistent volume. Configure HTTPS at a reverse proxy such as Caddy or Nginx, set DNS for your domain to the server, and forward traffic to the Go service on port 3000. If the proxy is on the host, keep `BIND_ADDRESS=127.0.0.1`. If it runs in Docker, connect it to the application network and use the service address instead; do not expose the backend publicly without HTTPS.
+1. In the project dashboard open **Storage**, choose **Create Database → Blob**, and create a **Private** Blob store connected to this project. Vercel adds `BLOB_READ_WRITE_TOKEN` automatically.
+2. In **Settings → Environment Variables**, keep `ADMIN_PASSWORD` as a secret Production variable. It must contain 16–500 characters. `PUBLIC_ORIGIN` is optional; when set, use the exact site origin such as `https://indiancafeuk.vercel.app`.
+3. Delete the obsolete `CAFE_BACKEND_URL`, `HOST_PORT`, `BIND_ADDRESS` and `COOKIE_SECURE` variables from Vercel; the Node functions do not use them.
+4. Use Framework Preset **Other**, Root Directory `./`, Node.js 22, build command `node scripts/build-vercel.mjs`, and output directory `public`.
+5. Push the repository and redeploy. Verify `/readyz` returns `{"ready":true}`, then submit a test booking and confirm it appears in `/admin`.
 
-Set `.env` for production:
+The owner session cookie is signed, HttpOnly, Secure and SameSite=Strict. API writes require the site-specific request header and same-origin validation. Blob reads bypass stale cache and writes use ETag preconditions to prevent concurrent updates from overwriting one another.
 
-```dotenv
-ADMIN_PASSWORD=replace-with-your-own-unique-long-password
-COOKIE_SECURE=true
-PUBLIC_ORIGIN=https://indiancafe.uk
-BIND_ADDRESS=127.0.0.1
-HOST_PORT=3000
-TRUSTED_PROXY_CIDRS=
-```
-
-Use your actual canonical HTTPS origin. Redirect other hostnames to it. Configure the proxy to preserve the host and handle forwarded IPs safely; only set `TRUSTED_PROXY_CIDRS` to the verified actual proxy IP/range seen by the application. Otherwise all requests arriving through that proxy share its rate limit. Restart with `docker compose up --build -d` after changing `.env`. TLS certificates and reverse proxy setup depend on the hosting environment and are not bundled.
-
-## Keep your Vercel website address (recommended for the reported error)
-
-Vercel cannot persist a local JSON file across function instances. Vercel serves the same public assets from the repository and forwards API requests to the Go service on Docker. Docker can also serve all pages itself. No Redis, database, Vercel Blob or temporary storage is used. Do not deploy the Go binary as a Vercel Function. The original protective guard remains for accidental direct execution on Vercel.
-
-### 1. Deploy the Docker origin
-
-Use a VPS or persistent Docker host. Choose a DNS hostname for the origin, for example `origin.indiancafe.uk` (example only; create an A/AAAA record pointing to your server). Do not use the Vercel hostname as the origin. Copy `.env.example` to `.env` and configure:
-
-```dotenv
-ADMIN_PASSWORD=replace-with-your-own-unique-long-password
-COOKIE_SECURE=true
-PUBLIC_ORIGIN=https://indiancafeuk.vercel.app,https://origin.indiancafe.uk
-CAFE_ORIGIN_HOST=origin.indiancafe.uk
-BIND_ADDRESS=127.0.0.1
-HOST_PORT=3000
-TRUSTED_PROXY_CIDRS=
-```
-
-Add `https://indiancafe.uk` to the comma-separated PUBLIC_ORIGIN list if that domain is also attached to the Vercel project. Only exact HTTPS origins are allowed; do not use wildcards. Set the actual admin password privately on Docker, not in Vercel. Keep the existing Compose project name and data volume if upgrading.
-
-For a dedicated host with ports 80 and 443 free and DNS already configured, use the included Caddy HTTPS gateway:
-
-```sh
-docker compose -f docker-compose.yml -f compose.https.yaml up --build -d
-docker compose -f docker-compose.yml -f compose.https.yaml logs -f cafe caddy
-```
-
-Alternatively, if an HTTPS reverse proxy is already installed, run `docker compose up --build -d` and configure that proxy for your origin hostname to forward to `127.0.0.1:3000`. Do not launch another gateway on occupied ports. Keep port 3000 private. Test `https://origin.indiancafe.uk/readyz` first; it must return HTTP 200 with `{"ready":true}`. Test owner login on the origin before proceeding.
-
-### 2. Configure and redeploy Vercel
-
-1. Replace the repository root files; remove the old `vercel.mjs` and any obsolete config using `node scripts/fix-vercel-config.mjs --clean`. Keep `vercel.json`, `api/`, `lib/`, `public/`, `scripts/`, and the other application files. Preserve your private `.env` and existing persistent volume. Commit the deletions and push. Check that the correct repository/branch is selected in Vercel.
-2. Select Framework Preset **Other**, Root Directory `./`, and clear previous custom install/build/output overrides. The supplied `vercel.json` sets build command `node scripts/build-vercel.mjs` and output directory `public`. Node.js 22 is declared in `package.json`. The build validates assets and creates menu.js from menu.json; it does not need network access to the origin.
-3. In Vercel Settings → Environment Variables add `CAFE_BACKEND_URL` = your actual HTTPS Docker origin (e.g. `https://origin.indiancafe.uk`, example only). Set it for Production and redeploy. No admin password needs to be added to Vercel. Without an origin, the public site can deploy, but the API deliberately returns 503 rather than pretend to store records. If the origin goes offline, the public website remains available.
-4. Verify `https://indiancafeuk.vercel.app/readyz` returns `{"ready":true}`; open `/admin`, sign in with the Docker password, submit a test booking, verify it in admin, restart Docker and check that the record persists. Delete only the test record.
-
-The API relay preserves browser Origin, the CSRF header, session cookies and upstream status codes; it does not forward arbitrary destination URLs or trust client-provided forwarding headers. API responses are never cached. Exact public browser origins must be configured in Docker, including the Vercel hostname and any custom domain. Preview URLs require explicit authorization if used for writes. Clients may share the conservative per-peer rate limit at the Docker origin when behind the proxy. The ZIP does not provision a VPS, DNS or a Vercel account. Persistent local JSON on Vercel Functions alone is not supported.
-
-Vercel docs: https://vercel.com/docs/project-configuration/vercel-json and https://vercel.com/docs/functions/runtimes/node-js.
+Vercel documentation: https://vercel.com/docs/vercel-blob/private-storage and https://vercel.com/docs/functions/runtimes/node-js.
 
 ## Run without Docker (development)
 
@@ -127,17 +82,17 @@ For direct Go execution the default file is `.data/requests.json`. Set `CAFE_DAT
 
 ## Security and verification
 
-The owner portal uses a password, server-side validation, rate limits and HttpOnly SameSite cookies (Secure under HTTPS). API writes require a custom request header and same-origin checks. Prices are computed from the embedded menu, not trusted client values. Bookings remain pending until the owner confirms them. No payment is taken. Backups and hosting access must be secured; JSON files are not encrypted by the application. Configure server disk encryption where needed.
+The owner portal uses a password, server-side validation, rate limits and a signed HttpOnly SameSite cookie. API writes require a custom request header and same-origin checks. Prices are computed from the embedded menu, not trusted client values. Bookings remain pending until the owner confirms them. No payment is taken. Restrict Vercel project and Blob-store access to authorised staff.
 
-`/readyz` returns `{"ready":true}` if startup configuration succeeded, the data file exists and its directory can accept a temporary write. HTTP 503 indicates a setup or storage problem. `/healthz` only confirms the server is running. If owner login reports a setup error, check `.env`, password length, canonical origin, HTTPS cookie settings, data volume permissions and `docker compose logs cafe`.
+`/readyz` returns `{"ready":true}` when the Production password and private Blob store are available. HTTP 503 indicates a missing environment variable, disconnected store or storage outage.
 
-Run automated tests with `go test -race ./...`, static checks with `go vet ./...`, and build with `go build .`. Tests cover booking/order submission, duplicate protection, price validation, authorization, updates/deletes, restart persistence, corrupt-file protection, private file access, menu and map routes. Docker execution and production deployment require a Docker-enabled host. The optional Caddy gateway is a separate infrastructure container only if you need HTTPS; the complete application itself runs in a single container.
+Run `npm test` and `npm run build` for the Vercel deployment. The tests cover configuration, signed sessions, submission idempotency, listing, updates, deletion and cross-site rejection. The separate Go/Docker application retains its own Go tests.
 
 ## Upgrade notes
 
 The Compose file is now named `docker-compose.yml` (a standard default filename). Remove the old `compose.yaml` if replacing files in an existing directory; otherwise Compose may select the old configuration. Keep the original Compose project name (or specify `docker compose -p ORIGINAL_PROJECT_NAME ...`) to reuse the original data volume. If the old volume has incorrect permissions, stop the application, back up the volume and repair ownership to UID/GID 10001 before restarting. Never delete the volume to fix a login issue.
 
-For the optional Vercel relay, run `npm test` and `npm run build` to verify configuration locally. The real Vercel origin must be reachable over HTTPS.
+When upgrading from the old relay, remove `CAFE_BACKEND_URL` and connect a private Blob store before redeploying.
 
 ### Public contact and footer
-The public contact section places the Google Maps embed on the left and contact details and opening hours on the right (stacked on mobile). The customer-facing footer no longer links to the owner portal. Owners can still access `/admin.html` directly; the existing authentication and JSON storage are unchanged.
+The public contact section places the Google Maps embed on the left and contact details and opening hours on the right (stacked on mobile). The customer-facing footer does not link to the owner portal. Owners can access `/admin` directly.

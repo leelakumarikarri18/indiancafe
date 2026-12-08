@@ -1,2 +1,2 @@
-import { forward } from '../lib/cafe-proxy.mjs';
-export default { fetch(request) { return forward(request, '/readyz'); } };
+import {handleReadinessRequest} from '../lib/cafe-api.mjs';
+export default {fetch:handleReadinessRequest};
