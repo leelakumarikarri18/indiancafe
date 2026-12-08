@@ -1,98 +1,44 @@
-# Indian Cafe — Vercel + private Blob storage (Docker optional)
+# Indian Cafe — one repository, server JSON only
 
-Complete café website and owner portal, with menu items, photographs, bookings, enquiries and contact map. The production Vercel deployment uses Node functions and a private Vercel Blob store. The original Go/Docker application remains available for local or self-hosted use.
+The public site and owner dashboard retain the original design and assets. The single Go application owns all booking and admin logic. Vercel hosts the static site and relays `/api/cafe` and `/readyz` to that application over HTTPS. No Blob, Redis, database, or browser storage is used for customer records. Vercel Functions do not have persistent writable filesystems; do not save bookings in `/tmp` or in the Git repository.
 
-## Vercel deployment
+## Existing Vercel project: upgrade without recreating it
 
-The root `vercel.json` serves the website from `public/`. Vercel functions in `api/` implement booking submission, owner login, listing, updates and deletion. Customer records are stored in a private Vercel Blob object with consistent reads and ETag-protected writes. No Docker origin or `CAFE_BACKEND_URL` is used.
+Follow `START-HERE.txt` for the server and Vercel settings. In brief:
 
-Keep exactly one root configuration: `vercel.json`. Never commit passwords, Blob tokens or customer data.
+1. Back up the current data and preserve the existing Docker volume. Extract this release outside your existing Git checkout. From the extracted folder run `node scripts/upgrade-repository.mjs /path/to/existing/indian-cafe` (Windows: `UPDATE-EXISTING-REPO.cmd "C:\path\to\indian-cafe"`). This copies release files, removes obsolete configs and stages only the release changes. Review `git diff --cached`, then commit and push from the existing checkout. It does not overwrite `.env` or customer records. If the old `.env` is tracked, untrack it before pushing (`git rm --cached .env`) and rotate any exposed secrets.
+2. Run the Go application on an always-on VPS or Docker server with a persistent volume and a publicly reachable HTTPS origin. The optional Caddy configuration provides HTTPS if you have a DNS hostname pointing to the VPS and ports 80/443 available. If your server already uses an HTTPS reverse proxy, configure that proxy to reach the Go container instead. Do not expose the JSON directory. Use a separate origin hostname, not the Vercel site's hostname.
+3. Add the Production environment variable `CAFE_BACKEND_URL=https://YOUR-REAL-ORIGIN-HOST` in the existing Vercel project. Use the actual server URL, not the placeholder, and no path or query. Vercel does not require the admin password or any storage tokens. Remove obsolete storage credentials from Vercel after backing up any existing records.
+4. Vercel Settings → Build and Deployment: Framework Preset Other, Root Directory repository root (`./`), Node.js 22.x, Build Command `npm run build`, Output Directory `public`. Keep only the root `vercel.json`. Redeploy the latest commit.
+5. Verify `https://YOUR-ORIGIN/readyz` and `https://YOUR-VERCEL-SITE/readyz` both return HTTP 200 and `{"ready":true}`. Sign in at `/admin` with the password from the server's `.env`. Submit a test booking, confirm it appears in the portal, update it and delete it.
 
-## Start with Docker Compose
+## Local development / direct Docker use
 
-Requires Docker Engine with the Compose plugin (or Docker Desktop).
-
-1. Extract this ZIP and open the extracted project root. On Linux/macOS, `sh start.sh` creates a private `.env` with a random owner password if none exists, starts Docker and waits for health. Read the password privately from `.env`. Alternatively, use the manual steps below.
-2. Run `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`).
-3. Edit `.env` and set `ADMIN_PASSWORD` to your own unique password of at least 16 characters. The example intentionally contains no password.
-4. For local testing leave `COOKIE_SECURE=false`, `PUBLIC_ORIGIN=http://localhost:3000,http://127.0.0.1:3000`, `BIND_ADDRESS=127.0.0.1` and `HOST_PORT=3000` unchanged.
-   If you change HOST_PORT, update both local PUBLIC_ORIGIN entries to match.
-5. Run:
+Docker Engine with Compose is required. On Linux/macOS run `sh start.sh` to generate a new private `.env` if missing, start the container and wait for readiness. On Windows copy `.env.example` to `.env` and set `ADMIN_PASSWORD` to a unique password of at least 16 characters, then run:
 
 ```sh
-docker compose up --build -d
-docker compose logs -f cafe
+docker compose up -d --build --wait
 ```
 
-Website: http://localhost:3000/  
-Owner dashboard: http://localhost:3000/admin  
-Readiness: http://localhost:3000/readyz  
-Process health: http://localhost:3000/healthz
+Local website: http://localhost:3000/; admin: http://localhost:3000/admin; health: http://localhost:3000/readyz. Local settings use `COOKIE_SECURE=false` for HTTP. The admin password is configured only on the Go server, never in public JavaScript.
 
-Sign in with the password from `.env`. Submit a test booking from the public site, then check it in the owner portal and remove the test record.
+Alternatively, with Go 1.23 or later, set environment variables `ADMIN_PASSWORD`, `COOKIE_SECURE=false`, `PUBLIC_ORIGIN=http://localhost:3000`, and run `go run .`. The file defaults to `.data/requests.json`. Go does not automatically read `.env`; Docker Compose does.
 
-## JSON file storage
+## Storage and upgrades
 
-All enquiries, table pre-bookings, party orders, callback requests, order details, statuses and owner notes are saved to `/data/requests.json` inside the container. The named Docker volume `cafe-data` persists across ordinary restarts, rebuilds and `docker compose down` / `up`. Docker will usually prefix the actual volume name with the Compose project name. Keep the same project name and volume when upgrading.
+The only customer storage is `/data/requests.json` inside the Docker container, in the named volume `cafe-data`. The Go application creates the file automatically. Format: `{"records":{}}` with IDs as object keys. The file is private, separate from public assets, written under a mutex with fsync and atomic rename. Keep exactly one Go instance per file. Restarting the server preserves customer records but clears login sessions and rate counters. Keep the same Compose project name so upgrades reuse the old volume; never run `docker compose down -v` unless intentionally deleting data.
 
-The application creates the file on first successful startup. An empty file looks like:
+Back up privately: `docker compose cp cafe:/data/requests.json ./requests-backup.json`. To restore, stop the application, back up the old file, put a validated replacement into the volume and ensure UID/GID 10001 has read/write access, then restart. A corrupt existing file is not overwritten. No live customer data or passwords are included in this ZIP. Existing records stored in Blob or another service are NOT migrated automatically; export and validate them in the JSON schema before disconnecting any old storage. Existing compatible Go JSON files need no conversion.
 
-```json
-{
-  "records": {}
-}
-```
+## Troubleshooting
 
-The `records` object maps record IDs to complete record objects. Writes are serialized by a mutex and use a temporary file, fsync and atomic rename. A corrupt existing JSON file will not be overwritten; the API becomes unavailable until the data file is repaired or restored. Data is private, outside the embedded public assets. Owner login sessions and rate-limit counters are intentionally in memory and reset when the server restarts; customer records persist. Use exactly one application instance per volume. Do not edit the data file manually while the application is running.
+- `/readyz` on the origin fails: run `docker compose logs --tail=100 cafe`; verify the server password, exact HTTPS origins, and writable data volume. An invalid file is deliberately preserved. Do not delete it to fix login.
+- Origin readiness passes but Vercel readiness fails: check `CAFE_BACKEND_URL`, DNS, TLS, firewall, Vercel production deployment settings and redeploy. It must be a public HTTPS origin reachable from Vercel, never `localhost` or the same Vercel URL.
+- Login returns 401: use the actual Go server password. If you changed it, restart the container. Never commit `.env`.
+- Login/submit returns 403: set `PUBLIC_ORIGIN` on the Go server to the exact public Vercel URL, actual custom domain (if used), and origin hostname (comma-separated; HTTPS when `COOKIE_SECURE=true`). Restart the server. Preview URLs must be explicitly allowed if used.
+- If deploying with a shared reverse proxy, the origin may see multiple Vercel users as one IP. Default rate limits remain conservative. Do not trust arbitrary forwarded IP headers; only configure `TRUSTED_PROXY_CIDRS` for networks exclusively controlled by your trusted proxy.
+- Keep existing `.env` private. The previous release supplied conflicting settings, so check for duplicated `COOKIE_SECURE` or `PUBLIC_ORIGIN` entries and retain only the correct production values. Rotate passwords if they were shared or committed.
 
-View or back up the private JSON file on the host (contains customer personal data; keep the backup secure):
+## Verification
 
-```sh
-docker compose cp cafe:/data/requests.json ./requests-backup.json
-```
-
-Restore by stopping the container, copying a verified backup into its data directory, ensuring the file is readable and writable by UID/GID 10001 and starting the same container again. Keep an independent backup before restoring. A volume-level backup is also suitable. Do not run `docker compose down -v`, remove the volume or delete the data file unless you deliberately intend to erase stored data. Do not commit customer data or backup files into Git.
-
-Existing JSON data from previous releases uses the same `{"records":{...}}` structure. Keep the old volume or copy the verified file while the server is stopped. Existing records from an external storage service are not automatically migrated; export and migrate separately before retiring the service.
-
-## Production deployment on Vercel
-
-1. In the project dashboard open **Storage**, choose **Create Database → Blob**, and create a **Private** Blob store connected to this project. Vercel adds `BLOB_READ_WRITE_TOKEN` automatically.
-2. In **Settings → Environment Variables**, keep `ADMIN_PASSWORD` as a secret Production variable. It must contain 16–500 characters. `PUBLIC_ORIGIN` is optional; when set, use the exact site origin such as `https://indiancafeuk.vercel.app`.
-3. Delete the obsolete `CAFE_BACKEND_URL`, `HOST_PORT`, `BIND_ADDRESS` and `COOKIE_SECURE` variables from Vercel; the Node functions do not use them.
-4. Use Framework Preset **Other**, Root Directory `./`, Node.js 22, build command `node scripts/build-vercel.mjs`, and output directory `public`.
-5. Push the repository and redeploy. Verify `/readyz` returns `{"ready":true}`, then submit a test booking and confirm it appears in `/admin`.
-
-The owner session cookie is signed, HttpOnly, Secure and SameSite=Strict. API writes require the site-specific request header and same-origin validation. Blob reads bypass stale cache and writes use ETag preconditions to prevent concurrent updates from overwriting one another.
-
-Vercel documentation: https://vercel.com/docs/vercel-blob/private-storage and https://vercel.com/docs/functions/runtimes/node-js.
-
-## Run without Docker (development)
-
-Go 1.23 or newer is required. Run from the project directory:
-
-```sh
-export ADMIN_PASSWORD='replace-with-your-own-unique-long-password'
-export COOKIE_SECURE=false
-export PUBLIC_ORIGIN=http://localhost:3000
-go run .
-```
-
-For direct Go execution the default file is `.data/requests.json`. Set `CAFE_DATA_FILE` to an alternative private writable path if desired. Go reads actual environment variables, not `.env` automatically. Docker Compose reads `.env` automatically. All website assets are embedded at build time, so changes require a rebuild.
-
-## Security and verification
-
-The owner portal uses a password, server-side validation, rate limits and a signed HttpOnly SameSite cookie. API writes require a custom request header and same-origin checks. Prices are computed from the embedded menu, not trusted client values. Bookings remain pending until the owner confirms them. No payment is taken. Restrict Vercel project and Blob-store access to authorised staff.
-
-`/readyz` returns `{"ready":true}` when the Production password and private Blob store are available. HTTP 503 indicates a missing environment variable, disconnected store or storage outage.
-
-Run `npm test` and `npm run build` for the Vercel deployment. The tests cover configuration, signed sessions, submission idempotency, listing, updates, deletion and cross-site rejection. The separate Go/Docker application retains its own Go tests.
-
-## Upgrade notes
-
-The Compose file is now named `docker-compose.yml` (a standard default filename). Remove the old `compose.yaml` if replacing files in an existing directory; otherwise Compose may select the old configuration. Keep the original Compose project name (or specify `docker compose -p ORIGINAL_PROJECT_NAME ...`) to reuse the original data volume. If the old volume has incorrect permissions, stop the application, back up the volume and repair ownership to UID/GID 10001 before restarting. Never delete the volume to fix a login issue.
-
-When upgrading from the old relay, remove `CAFE_BACKEND_URL` and connect a private Blob store before redeploying.
-
-### Public contact and footer
-The public contact section places the Google Maps embed on the left and contact details and opening hours on the right (stacked on mobile). The customer-facing footer does not link to the owner portal. Owners can access `/admin` directly.
+`go test ./...`, `npm test` (requires Node 22 and Go), `npm run build`. Node tests execute the Vercel relay against a real Go server, including login, unauthorized requests, bookings, duplicate submission, update, persistence across restart, deletion, logout and page/asset checks. Local HTTP is allowed in tests only. Docker image build and live Vercel/HTTPS deployment require your actual server and account; they are not implied by local test success.

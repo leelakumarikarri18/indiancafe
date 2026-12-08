@@ -1,36 +1,46 @@
-INDIAN CAFE — UPDATE YOUR EXISTING GITHUB REPOSITORY
-===================================================
-This ZIP contains project-root files, not an extra indian-cafe folder.
-Vercel rejects duplicate configuration files BEFORE running the build.
-Copying a new ZIP over an old folder does NOT delete old files from Git.
+INDIAN CAFE — SERVER JSON STORAGE ONLY
+======================================
+One project. Keep your existing Vercel website. The Go server stores requests.json.
+Vercel cannot persist a local writable file inside its ordinary Functions.
 
-RECOMMENDED: extract this ZIP to a NEW temporary folder. Open a terminal there.
-Run (replace the example path with your existing local Git clone):
-  node scripts/upgrade-repository.mjs "C:\path\to\indiancafeuk"
-Or on Linux/macOS:
-  node scripts/upgrade-repository.mjs /path/to/indiancafeuk
+A. ON YOUR SERVER (one-time setup)
+1. Extract this ZIP to the server, keeping the same Docker project name/volume
+   if the cafe was already running there. Back up the previous records first.
+2. Copy .env.example to .env if it does not exist. Set these production values
+   (replace YOUR-ORIGIN-HOST with a real DNS hostname pointing to your VPS):
 
-If you already extracted directly into the existing repository root, run:
-  node scripts/upgrade-repository.mjs
-Windows alternative: double-click UPDATE-EXISTING-REPO.cmd in the existing repo root.
-The script checks the release, copies only release files, deletes known obsolete
-configs, builds the website, stages the changes and checks the actual Git index.
-It preserves .env, JSON records and Docker volumes. It does NOT commit or push.
+   ADMIN_PASSWORD=YOUR_UNIQUE_PASSWORD_AT_LEAST_16_CHARACTERS
+   COOKIE_SECURE=true
+   PUBLIC_ORIGIN=https://indiancafeuk.vercel.app,https://YOUR-ORIGIN-HOST
+   BIND_ADDRESS=127.0.0.1
+   HOST_PORT=3000
+   TRUSTED_PROXY_CIDRS=
+   CAFE_ORIGIN_HOST=YOUR-ORIGIN-HOST
 
-In the existing repository terminal, review git status, then run:
-  git commit -m "Fix Indian Cafe Vercel configuration"
-  git push
-Vercel must deploy this NEW commit from the correct repo and branch.
+   Add your real custom Vercel domain to PUBLIC_ORIGIN if applicable.
+   Keep only one entry for each variable. If ports 80/443 are available and DNS
+   points to your server, run the included HTTPS gateway:
 
-GITHUB WEBSITE ONLY (no local Git):
-Upload this ZIP's extracted files to the repo ROOT, not as a subfolder.
-Open the old vercel.mjs in GitHub -> Delete file -> Commit changes.
-Remove any other root vercel.ts/js/cjs/mts/toml if present.
-The root must contain vercel.json ONLY. Redeploy the latest commit.
+   docker compose -f docker-compose.yml -f compose.https.yaml up -d --build --wait
 
-VERCEL SETTINGS: Framework Other; Root Directory ./; clear old build/output
-command overrides so vercel.json supplies them; Node 22.x.
-For live owner login and bookings, create a PRIVATE Vercel Blob store connected
-to the project and set ADMIN_PASSWORD as a secret Production variable.
-Remove the obsolete CAFE_BACKEND_URL and Docker-only variables from Vercel.
-See README.md for setup. Never commit .env, passwords or Blob tokens.
+   If you already have a reverse proxy managing HTTPS, use instead:
+   docker compose up -d --build --wait
+   Route your HTTPS hostname to the Go server at 127.0.0.1:3000.
+
+   Confirm https://YOUR-ORIGIN-HOST/readyz returns {"ready":true}.
+   Storage is created automatically at /data/requests.json in cafe-data.
+
+B. IN YOUR EXISTING VERCEL PROJECT
+1. Update your existing Git repository using the script in README.md.
+2. Settings > Environment Variables > Production: add only the required relay
+   setting CAFE_BACKEND_URL=https://YOUR-ORIGIN-HOST (actual HTTPS server URL).
+   No Blob/Redis credentials or Vercel ADMIN_PASSWORD are required.
+3. Framework Other, Root Directory ./, Node 22.x, Build npm run build,
+   Output public. Deploy the updated commit to the existing Vercel project.
+4. Open https://indiancafeuk.vercel.app/readyz and check {"ready":true}.
+5. Open https://indiancafeuk.vercel.app/admin and use your SERVER password.
+   Submit a test booking and verify in admin.
+
+The relay must reach the real server. Do not use localhost as CAFE_BACKEND_URL.
+Do not disconnect old storage before backing up any records it contains.
+For direct Docker-only use, see README.md. No Vercel setup is needed in that case.

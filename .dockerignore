@@ -1,6 +1,5 @@
 .git
-.env
-.env.*
+.env*
 .data
 *.zip
 README.md
@@ -9,9 +8,6 @@ README.md
 requests*.json
 *backup*.json
 node_modules
-vercel-proxy
-
-vercel-static
 vercel.json
 api
 lib

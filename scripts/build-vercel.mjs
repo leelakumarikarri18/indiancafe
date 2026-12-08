@@ -10,4 +10,4 @@ const menu=JSON.parse(readFileSync(join(root,'menu.json'),'utf8'));
 if(!Array.isArray(menu)||!menu.length)throw new Error('Menu is empty');
 for(const item of menu) if(item.image&&!existsSync(join(root,'public',item.image)))throw new Error('Missing menu image: '+item.image);
 writeFileSync(join(root,'public/menu.js'),'window.CAFE_MENU = '+JSON.stringify(menu,null,2)+';\n');
-console.log('Website, menu assets and Vercel-native API configuration validated.');
+console.log('Website, menu assets and Vercel relay configuration validated.');

@@ -780,7 +780,7 @@ func configuredApp(get func(string) string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.setupMessage = "Owner service is unavailable. Please check the server setup and try again."
+	a.setupMessage = "Owner service is unavailable. Check the server password, HTTPS origin and writable JSON file; see the server logs."
 	return a, nil
 }
 func main() {

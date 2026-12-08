@@ -8,7 +8,7 @@ const release = realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], {encoding:'utf8', stdio:['ignore','pipe','pipe']});
 const stat = p => {try{return lstatSync(p)}catch(e){if(e.code==='ENOENT')return null;throw e}};
 const digest = b => createHash('sha256').update(b).digest('hex');
-const conflicts = ['vercel.mjs','vercel.ts','vercel.js','vercel.cjs','vercel.mts','vercel.toml','vercel-proxy/vercel.json','vercel-proxy/vercel.ts','vercel-proxy/vercel.mjs','vercel-proxy/vercel.js','vercel-proxy/vercel.cjs','vercel-proxy/vercel.mts','vercel-proxy/vercel.toml','Dockerfile.vercel','Containerfile.vercel','vercel-static/404.html','vercel-proxy/vercel-static/404.html','vercel-proxy/config.test.mjs'];
+const conflicts = ['vercel.mjs','vercel.ts','vercel.js','vercel.cjs','vercel.mts','vercel.toml','vercel-proxy/vercel.json','vercel-proxy/vercel.ts','vercel-proxy/vercel.mjs','vercel-proxy/vercel.js','vercel-proxy/vercel.cjs','vercel-proxy/vercel.mts','vercel-proxy/vercel.toml','Dockerfile.vercel','Containerfile.vercel','vercel-static/404.html','vercel-proxy/vercel-static/404.html','vercel-proxy/config.test.mjs','compose.yaml','remote.go','remote_test.go','scripts/fix-vercel-config.mjs','scripts/fix-vercel-config.test.mjs'];
 const rootConfigs = ['vercel.json','vercel.mjs','vercel.ts','vercel.js','vercel.cjs','vercel.mts','vercel.toml'];
 function safePath(root, rel) {
   if (isAbsolute(rel) || rel.split('/').some(p=>!p||p==='.'||p==='..'||p==='.git')) throw Error('Invalid release path: '+rel);
@@ -44,7 +44,7 @@ try {
   if(configIndexed.length!==1||configIndexed[0]!=='vercel.json')throw Error('Git index still contains conflicting configurations.');
   console.log('\nPASS: Git index contains exactly one configuration: vercel.json');
   console.log(git(root,'diff','--cached','--stat'));
-  console.log('Next: git commit -m "Fix Indian Cafe Vercel configuration"');
+  console.log('Next: git commit -m "Use server JSON storage for Indian Cafe"');
   console.log('Then: git push');
   console.log('Existing .env and JSON data were not changed.');
 } catch(e) {console.error(e.stderr?.toString()||e.message);process.exitCode=1;}
