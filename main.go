@@ -764,7 +764,7 @@ func configuredApp(get func(string) string) (*App, error) {
 	var problem string
 	switch {
 	case get("VERCEL") == "1":
-		problem = "Direct Vercel execution is disabled to protect bookings. Deploy the Docker origin with a persistent volume and configure CAFE_BACKEND_URL in Vercel."
+		problem = "The owner service requires the Docker application and its persistent volume. Deploy using the root Vercel routing configuration or open the Docker website directly."
 	case len(password) < 16 || len(password) > 500:
 		problem = "Set ADMIN_PASSWORD to a unique password of 16–500 characters in .env and restart Docker Compose."
 	default:
@@ -780,7 +780,7 @@ func configuredApp(get func(string) string) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.setupMessage = "Deployment setup required: " + problem
+	a.setupMessage = "Owner service is unavailable. Please check the server setup and try again."
 	return a, nil
 }
 func main() {

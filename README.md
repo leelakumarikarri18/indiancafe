@@ -2,28 +2,25 @@
 
 Complete café website and owner portal, with all existing menu items, photographs, opening animation, bookings, enquiries and contact map. Go serves embedded HTML, CSS, JavaScript, images and menu data. No external database or JavaScript build tools are required.
 
-## Fix: Multiple configuration files found (vercel.mjs, vercel.json)
+## Fix: Owner service unavailable on Vercel
 
-The only Vercel config in this release is `vercel-proxy/vercel.mjs`. Copying an updated ZIP over an older Git working tree does not remove obsolete files. After extracting the project into your existing repository, run these commands from the project root (Node.js required):
+The old deployment executed Go directly as a Vercel Function instead of forwarding to Docker. This release has one project root, one Docker application and a root `vercel.mjs` (not a separate Vercel project). The Vercel build checks that the HTTPS Docker origin has writable storage, a protected admin API and a working admin page before publishing. Direct Vercel execution remains blocked to prevent booking loss.
+
+When upgrading an existing repository, extract the project **contents** into its root, preserving the private `.env` and the Docker volume. Review and remove obsolete deployment configurations with:
 
 ```sh
+node scripts/fix-vercel-config.mjs
 node scripts/fix-vercel-config.mjs --clean
 node scripts/fix-vercel-config.mjs
-git add -A
-git status
-git commit -m "Fix duplicate Vercel configuration"
-git push origin main
 ```
 
-Review `git status` before committing; never commit private `.env` files, customer records or backups. The cleanup script only removes obsolete Vercel configuration files in the root and proxy directories. It preserves the canonical config, Docker files and customer storage. If your Git branch is not `main`, push your actual deployment branch instead.
-
-In Vercel Settings → Build and Deployment, set Root Directory to `vercel-proxy` (relative to the Git repository root), Framework Preset to Other, and remove old custom build/install/output overrides. Set `CAFE_BACKEND_URL` to your existing public HTTPS Docker origin in Environment Variables. Deploy the new Git commit, not the older failed commit. See the full Vercel instructions below for the Docker origin setup.
+The first command lists conflicts (and exits nonzero if any exist); the second deletes only the obsolete config files listed by the script. Review and remove any old `compose.yaml` or `compose.yml` after saving needed settings; the supplied `docker-compose.yml` is canonical. Review `git status` before committing, and never commit secrets, customer data or backups. Push the updated root and deleted obsolete Vercel configs. Set the Vercel Root Directory to `./` (repository root), not `vercel-proxy`. See production steps below.
 
 ## Start with Docker Compose
 
 Requires Docker Engine with the Compose plugin (or Docker Desktop).
 
-1. Extract this ZIP and open the `indian-cafe` directory.
+1. Extract this ZIP and open the `indian-cafe` directory. On Linux/macOS, `sh start.sh` creates a private `.env` with a random owner password if none exists, starts Docker and waits for health. Read the password privately from `.env`. Alternatively, use the manual steps below.
 2. Run `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`).
 3. Edit `.env` and set `ADMIN_PASSWORD` to your own unique password of at least 16 characters. The example intentionally contains no password.
 4. For local testing leave `COOKIE_SECURE=false`, `PUBLIC_ORIGIN=http://localhost:3000,http://127.0.0.1:3000`, `BIND_ADDRESS=127.0.0.1` and `HOST_PORT=3000` unchanged.
@@ -114,9 +111,9 @@ Alternatively, if an HTTPS reverse proxy is already installed, run `docker compo
 
 ### 2. Configure and redeploy Vercel
 
-1. Replace the old repository files with this project, including deleting the old root `vercel.json`, `Dockerfile.vercel`, `vercel.mjs`, `compose.yaml`, `remote.go`, `remote_test.go` and `vercel-static/`. Keep your private `.env` and persistent volume. Rotate the old example password if you used it. The new Vercel-only configuration is in `vercel-proxy/`; no Dockerfile or Go code is present in that directory.
-2. In the Vercel project settings select Framework Preset **Other**, set **Root Directory to `vercel-proxy`** (not the repository root), and clear outdated custom install/build/output overrides. This prevents Vercel from auto-detecting the root Dockerfile. The single `vercel-proxy/vercel.mjs` config selects the safe `vercel-static` directory and proxies all application paths to Docker.
-3. In Settings → Environment Variables add `CAFE_BACKEND_URL` with the actual HTTPS origin, e.g. `https://origin.indiancafe.uk` (no path, trailing path, credentials or port). Set it for Production; configure Preview separately if required. Redeploy after setting it. The build intentionally fails if this variable is missing or invalid, rather than silently publishing a broken booking service.
+1. Replace the old repository files with this project, keep the new root `vercel.mjs` and `vercel-static/`, and run the cleanup script above to remove conflicting Vercel configurations. Keep your private `.env` and existing persistent volume. Rotate any old example password. Remove obsolete Go files from earlier implementations only after reviewing them.
+2. In Vercel project settings select Framework Preset **Other**, set **Root Directory to `./` (repository root)**, and clear outdated custom install/build/output overrides. The single root `vercel.mjs` selects the static output `vercel-static` and proxies all application paths to Docker. Do not use the Go framework or create `Dockerfile.vercel`.
+3. In Settings → Environment Variables add `CAFE_BACKEND_URL` with the actual HTTPS origin, e.g. `https://origin.indiancafe.uk` (no path, trailing path, credentials or port). Set it for Production; configure Preview separately if required. Redeploy after setting it. The build intentionally fails if this variable is missing or invalid or if the origin does not return expected responses at `/readyz`, `/api/cafe?action=session`, and `/admin`. This is a deployment check, not a guarantee against later outages.
 4. Check `https://indiancafeuk.vercel.app/readyz`, then open `https://indiancafeuk.vercel.app/admin.html`. Sign in using the password set on Docker. Submit a test booking, verify that it appears in admin, restart Docker, sign in again and verify that the record remains. Delete only the test record. Menu, map and assets are delivered by Docker via the Vercel proxy.
 
 The browser uses same-origin requests, and the Go server keeps secure HttpOnly cookies and no-store API responses. No cross-origin browser access is necessary. Preview deployment URLs are not automatically trusted; explicitly allow a preview origin in Docker only if needed. By default the backend does not trust forwarded client IPs. When using Caddy/Vercel, clients can therefore share the conservative per-peer limit; configure a verified trusted proxy chain (Caddy and actual upstream proxies) if necessary, never trust arbitrary forwarded headers. API requests are not cached. Do not enable Vercel external rewrite caching for the owner or booking APIs. Vercel must be able to reach the origin over publicly trusted HTTPS.
@@ -142,13 +139,13 @@ The owner portal uses a password, server-side validation, rate limits and HttpOn
 
 `/readyz` returns `{"ready":true}` if startup configuration succeeded, the data file exists and its directory can accept a temporary write. HTTP 503 indicates a setup or storage problem. `/healthz` only confirms the server is running. If owner login reports a setup error, check `.env`, password length, canonical origin, HTTPS cookie settings, data volume permissions and `docker compose logs cafe`.
 
-Run automated tests with `go test -race ./...`, static checks with `go vet ./...`, and build with `go build .`. Tests cover booking/order submission, duplicate protection, price validation, authorization, updates/deletes, restart persistence, corrupt-file protection, private file access, menu and map routes. Docker execution and production deployment require a Docker-enabled host.
+Run automated tests with `go test -race ./...`, static checks with `go vet ./...`, and build with `go build .`. Tests cover booking/order submission, duplicate protection, price validation, authorization, updates/deletes, restart persistence, corrupt-file protection, private file access, menu and map routes. Docker execution and production deployment require a Docker-enabled host. The optional Caddy gateway is a separate infrastructure container only if you need HTTPS; the complete application itself runs in a single container.
 
 ## Upgrade notes
 
 The Compose file is now named `docker-compose.yml` (a standard default filename). Remove the old `compose.yaml` if replacing files in an existing directory; otherwise Compose may select the old configuration. Keep the original Compose project name (or specify `docker compose -p ORIGINAL_PROJECT_NAME ...`) to reuse the original data volume. If the old volume has incorrect permissions, stop the application, back up the volume and repair ownership to UID/GID 10001 before restarting. Never delete the volume to fix a login issue.
 
-For the Vercel-only proxy, run `node --test vercel-proxy/config.test.mjs` to verify configuration locally. The real Vercel origin must be reachable over HTTPS.
+For the Vercel-only proxy, run `node --test vercel.test.mjs scripts/fix-vercel-config.test.mjs` to verify configuration locally. The real Vercel origin must be reachable over HTTPS.
 
 ### Public contact and footer
 The public contact section places the Google Maps embed on the left and contact details and opening hours on the right (stacked on mobile). The customer-facing footer no longer links to the owner portal. Owners can still access `/admin.html` directly; the existing authentication and JSON storage are unchanged.

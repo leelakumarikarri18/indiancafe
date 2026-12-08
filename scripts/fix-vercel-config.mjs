@@ -3,10 +3,11 @@ import { existsSync, lstatSync, unlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const keep = 'vercel-proxy/vercel.mjs';
+const keep = 'vercel.mjs';
 const obsolete = [
-  'vercel.json', 'vercel.mjs', 'vercel.ts',
-  'vercel-proxy/vercel.json', 'vercel-proxy/vercel.ts',
+  'vercel.json', 'vercel.ts', 'vercel.js', 'vercel.cjs', 'vercel.mts',
+  'vercel-proxy/vercel.json', 'vercel-proxy/vercel.ts', 'vercel-proxy/vercel.mjs',
+  'Dockerfile.vercel', 'Containerfile.vercel',
 ];
 const canonical = join(root, keep);
 if (!existsSync(canonical) || !lstatSync(canonical).isFile()) {
@@ -38,4 +39,4 @@ if (conflicts && !clean) {
   process.exit(1);
 }
 console.log(`OK: ${keep} is the only supported configuration in the project and proxy roots.`);
-console.log('Vercel Root Directory must be vercel-proxy. Commit the deletions and push before redeploying.');
+console.log('Vercel Root Directory must be the repository root (./). Commit the deletions and push before redeploying.');

@@ -44,7 +44,7 @@ func TestUnavailableDeployment(t *testing.T) {
 				t.Fatalf("expected unavailable: %v", err)
 			}
 			v, _ := request(t, a, "session", "", "", 503)
-			if !strings.Contains(v["error"].(string), tc.want) || strings.Contains(v["error"].(string), testPassword) {
+			if !strings.Contains(v["error"].(string), "Owner service is unavailable") || strings.Contains(v["error"].(string), tc.want) || strings.Contains(v["error"].(string), testPassword) {
 				t.Fatal(v)
 			}
 			for _, path := range []string{"/", "/admin", "/menu.js", "/readyz"} {

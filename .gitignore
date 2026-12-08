@@ -1,7 +1,7 @@
 .env*
 !.env.example
 .data/
-indian-cafe
+/indian-cafe
 *.exe
 
 .vercel/

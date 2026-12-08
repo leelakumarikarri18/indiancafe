@@ -10,3 +10,8 @@ requests*.json
 *backup*.json
 node_modules
 vercel-proxy
+
+vercel-static
+vercel.mjs
+scripts
+start.sh
