@@ -54,3 +54,11 @@ The Docker app stores records in its named `cafe-data` volume. Back up the volum
 The owner portal now has a responsive sidebar, dedicated request-type views, clickable status totals, customer/reference/menu-item search, received/requested date filters, sorting, and 15-row table pages. Refresh loads all existing API pages before replacing the current list; if loading fails, counts are marked incomplete. Use View to inspect customer details, update status, write private notes, or delete a request. The website now uses Order and a two-column checkout, with confirmation still handled by the café. No payment or delivery service was added.
 
 For an existing working Vercel deployment, keep the same repository, Vercel project, environment variables and private Blob store. Copy the updated files over your existing repository (preserve its .git and local environment files), commit and push. No storage migration is required.
+
+## Customer website refresh
+
+The public site now uses a clearer homepage, straightforward UK English, a compact offer strip, menu categories and search, a collection checkout, a mobile order bar, separate booking and group-order actions, and a collapsible gallery. Existing photographs, menu prices, owner portal, API routes and storage are retained. The canonical URL and privacy notice match the existing Vercel deployment. Fonts use Georgia and the operating system UI font stack; no external font downloads are required.
+
+Local verification: the Vercel build, six Node API tests, and Go tests passed. Chromium frontend interaction checks at 1440, 390 and 320 pixels passed using simulated API responses, with map loading excluded. Live production submission and Google Maps availability must be checked after deploying.
+
+This ZIP intentionally excludes `.git`, `.env`, `.env.local`, `node_modules` and obsolete proxy configuration files. Preserve your existing Git repository, Vercel environment variables and private Blob store. No data migration is required.

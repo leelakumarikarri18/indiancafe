@@ -16,3 +16,5 @@ https://indiancafeuk.vercel.app
 8. Submit a test booking, sign in at /admin, update it, and delete it.
 
 Do not add another domain or server. Docker is optional and is not part of the Vercel deployment.
+
+EXISTING WORKING DEPLOYMENT: Keep the existing Vercel project, private Blob store and environment variables. Extract this ZIP outside your repository, copy the release files into the existing Git root (or use scripts/upgrade-repository.mjs with its path), then commit and push. Do not replace the repository's .git folder or local environment files.
