@@ -3,9 +3,9 @@ import { existsSync, lstatSync, unlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const keep = 'vercel.mjs';
+const keep = 'vercel.json';
 const obsolete = [
-  'vercel.json', 'vercel.ts', 'vercel.js', 'vercel.cjs', 'vercel.mts',
+  'vercel.mjs', 'vercel.ts', 'vercel.js', 'vercel.cjs', 'vercel.mts',
   'vercel-proxy/vercel.json', 'vercel-proxy/vercel.ts', 'vercel-proxy/vercel.mjs',
   'Dockerfile.vercel', 'Containerfile.vercel',
 ];

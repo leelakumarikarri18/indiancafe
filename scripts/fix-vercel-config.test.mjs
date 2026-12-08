@@ -11,9 +11,9 @@ test('detects and removes stale Vercel configs without touching data or canonica
     mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'vercel-proxy')); mkdirSync(join(root, '.data'));
     const script = join(root, 'scripts/fix-vercel-config.mjs');
     copyFileSync(source, script);
-    const conflicts = ['vercel.json','vercel.ts','vercel.js','vercel.cjs','vercel.mts','vercel-proxy/vercel.json','vercel-proxy/vercel.ts','vercel-proxy/vercel.mjs','Dockerfile.vercel','Containerfile.vercel'];
+    const conflicts = ['vercel.mjs','vercel.ts','vercel.js','vercel.cjs','vercel.mts','vercel-proxy/vercel.json','vercel-proxy/vercel.ts','vercel-proxy/vercel.mjs','Dockerfile.vercel','Containerfile.vercel'];
     for (const path of conflicts) writeFileSync(join(root,path),'stale');
-    const keep = ['vercel.mjs', '.env', '.data/requests.json', 'docker-compose.yml'];
+    const keep = ['vercel.json', '.env', '.data/requests.json', 'docker-compose.yml'];
     for (const path of keep) writeFileSync(join(root,path),'preserve');
     const run = (...args) => spawnSync(process.execPath,[script,...args],{encoding:'utf8'});
     assert.equal(run().status, 1);

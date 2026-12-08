@@ -12,6 +12,11 @@ node_modules
 vercel-proxy
 
 vercel-static
-vercel.mjs
+vercel.json
+api
+lib
+package.json
+package-lock.json
+vercel.test.mjs
 scripts
 start.sh

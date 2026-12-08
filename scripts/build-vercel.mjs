@@ -1,0 +1,12 @@
+import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+const root=fileURLToPath(new URL('../',import.meta.url));
+const config=JSON.parse(readFileSync(join(root,'vercel.json'),'utf8'));
+for(const route of config.rewrites) if(typeof route.source!=='string'||typeof route.destination!=='string'||!route.destination.startsWith('/')) throw new Error('Invalid static rewrite');
+for(const asset of ['index.html','admin.html','privacy.html','styles.css','admin.css','app.js','admin.js','assets/india-logo.png']) if(!existsSync(join(root,'public',asset))) throw new Error('Missing public asset: '+asset);
+const menu=JSON.parse(readFileSync(join(root,'menu.json'),'utf8'));
+if(!Array.isArray(menu)||!menu.length)throw new Error('Menu is empty');
+for(const item of menu) if(item.image&&!existsSync(join(root,'public',item.image)))throw new Error('Missing menu image: '+item.image);
+writeFileSync(join(root,'public/menu.js'),'window.CAFE_MENU = '+JSON.stringify(menu,null,2)+';\n');
+console.log('Website and menu assets validated. Docker connectivity is checked at runtime, not during build.');
