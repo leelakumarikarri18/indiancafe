@@ -2,6 +2,7 @@ import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 const root=fileURLToPath(new URL('../',import.meta.url));
+for(const name of ['vercel.mjs','vercel.ts','vercel.js','vercel.cjs','vercel.mts','vercel.toml']) if(existsSync(join(root,name))) throw new Error('Conflicting configuration: '+name+'; remove from Git before deploying.');
 const config=JSON.parse(readFileSync(join(root,'vercel.json'),'utf8'));
 for(const route of config.rewrites) if(typeof route.source!=='string'||typeof route.destination!=='string'||!route.destination.startsWith('/')) throw new Error('Invalid static rewrite');
 for(const asset of ['index.html','admin.html','privacy.html','styles.css','admin.css','app.js','admin.js','assets/india-logo.png']) if(!existsSync(join(root,'public',asset))) throw new Error('Missing public asset: '+asset);

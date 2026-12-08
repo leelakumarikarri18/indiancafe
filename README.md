@@ -2,7 +2,7 @@
 
 Complete café website and owner portal, with all existing menu items, photographs, opening animation, bookings, enquiries and contact map. Go serves embedded HTML, CSS, JavaScript, images and menu data. No external database or JavaScript build tools are required.
 
-## Fix: Vercel rewrite schema validation
+## Fix: duplicate Vercel configurations (read START-HERE.txt first)
 
 This version removes dynamic `vercel.mjs` routing. A conventional root `vercel.json` serves the public website from `public/` and uses fixed internal routes. Two lightweight Vercel functions forward API and readiness requests to the same Go application on Docker. The complete application still runs on Docker without Vercel or Node.js. Vercel is optional; it never stores bookings. Its website build does not require the Docker origin to be online or configured, but booking and owner APIs require that origin at runtime.
 
@@ -12,7 +12,7 @@ When upgrading, extract the project contents into the repository root (not a nes
 
 Requires Docker Engine with the Compose plugin (or Docker Desktop).
 
-1. Extract this ZIP and open the `indian-cafe` directory. On Linux/macOS, `sh start.sh` creates a private `.env` with a random owner password if none exists, starts Docker and waits for health. Read the password privately from `.env`. Alternatively, use the manual steps below.
+1. Extract this ZIP and open the extracted project root. On Linux/macOS, `sh start.sh` creates a private `.env` with a random owner password if none exists, starts Docker and waits for health. Read the password privately from `.env`. Alternatively, use the manual steps below.
 2. Run `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`).
 3. Edit `.env` and set `ADMIN_PASSWORD` to your own unique password of at least 16 characters. The example intentionally contains no password.
 4. For local testing leave `COOKIE_SECURE=false`, `PUBLIC_ORIGIN=http://localhost:3000,http://127.0.0.1:3000`, `BIND_ADDRESS=127.0.0.1` and `HOST_PORT=3000` unchanged.

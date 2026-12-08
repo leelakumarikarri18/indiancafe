@@ -1,0 +1,37 @@
+INDIAN CAFE — UPDATE YOUR EXISTING GITHUB REPOSITORY
+===================================================
+This ZIP contains project-root files, not an extra indian-cafe folder.
+Vercel rejects duplicate configuration files BEFORE running the build.
+Copying a new ZIP over an old folder does NOT delete old files from Git.
+
+RECOMMENDED: extract this ZIP to a NEW temporary folder. Open a terminal there.
+Run (replace the example path with your existing local Git clone):
+  node scripts/upgrade-repository.mjs "C:\path\to\indiancafeuk"
+Or on Linux/macOS:
+  node scripts/upgrade-repository.mjs /path/to/indiancafeuk
+
+If you already extracted directly into the existing repository root, run:
+  node scripts/upgrade-repository.mjs
+Windows alternative: double-click UPDATE-EXISTING-REPO.cmd in the existing repo root.
+The script checks the release, copies only release files, deletes known obsolete
+configs, builds the website, stages the changes and checks the actual Git index.
+It preserves .env, JSON records and Docker volumes. It does NOT commit or push.
+
+In the existing repository terminal, review git status, then run:
+  git commit -m "Fix Indian Cafe Vercel configuration"
+  git push
+Vercel must deploy this NEW commit from the correct repo and branch.
+
+GITHUB WEBSITE ONLY (no local Git):
+Upload this ZIP's extracted files to the repo ROOT, not as a subfolder.
+Open the old vercel.mjs in GitHub -> Delete file -> Commit changes.
+Remove any other root vercel.ts/js/cjs/mts/toml if present.
+The root must contain vercel.json ONLY. Redeploy the latest commit.
+
+VERCEL SETTINGS: Framework Other; Root Directory ./; clear old build/output
+command overrides so vercel.json supplies them; Node 22.x.
+For live owner login and bookings, set CAFE_BACKEND_URL to the actual HTTPS
+Docker origin and include the Vercel public domain in Docker PUBLIC_ORIGIN.
+The public website builds without an origin, but persistent JSON cannot run
+on Vercel Functions alone. For a single-server setup use Docker directly.
+See README.md for server setup. Do not delete the Docker volume or commit .env.

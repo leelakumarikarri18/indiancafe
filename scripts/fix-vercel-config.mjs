@@ -5,8 +5,8 @@ import { join } from 'node:path';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const keep = 'vercel.json';
 const obsolete = [
-  'vercel.mjs', 'vercel.ts', 'vercel.js', 'vercel.cjs', 'vercel.mts',
-  'vercel-proxy/vercel.json', 'vercel-proxy/vercel.ts', 'vercel-proxy/vercel.mjs',
+  'vercel.mjs', 'vercel.ts', 'vercel.js', 'vercel.cjs', 'vercel.mts', 'vercel.toml',
+  'vercel-proxy/vercel.json', 'vercel-proxy/vercel.ts', 'vercel-proxy/vercel.mjs', 'vercel-proxy/vercel.js', 'vercel-proxy/vercel.cjs', 'vercel-proxy/vercel.mts', 'vercel-proxy/vercel.toml',
   'Dockerfile.vercel', 'Containerfile.vercel',
 ];
 const canonical = join(root, keep);
