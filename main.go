@@ -686,7 +686,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'sha256-14VkF4Gt3mucULS12aHSuHObj4v1QLvGEF+TxEYSpdY='; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; frame-src https://www.google.com https://maps.google.com")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'sha256-VwZYYoqtSkriza9VrdI1U+dbPvAQFs+F4SX/hWDvtmg='; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; frame-src https://www.google.com https://maps.google.com")
 	if a.secure {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	}
